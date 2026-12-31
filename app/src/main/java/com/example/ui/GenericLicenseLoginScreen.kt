@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -66,7 +67,7 @@ fun GenericLicenseLoginScreen(
     initialErrorMessage: String? = null,
     appName: String = "Aksya Kasir Pro",
     appSubtitle: String = "Lisensi Aplikasi & Proteksi Perangkat",
-    appFooter: String = "Aksya Kasir Engine v1.0 • Powered by AAA Solusi",
+    appFooter: String = "Aksya Kasir Engine • Powered by AAA Solusi",
     telegramAdminUrl: String = "https://t.me/sunriseindonesia1",
     logoDrawableResId: Int? = null, // Hubungkan dengan R.drawable.ic_cashier_logo jika ada
     onVerifyAndActivate: suspend (licenseKey: String) -> GenericLicenseResult,
@@ -82,19 +83,19 @@ fun GenericLicenseLoginScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(initialErrorMessage) }
 
-    // Gradient backgrounds matching app logo & background
+    // Clean bright white background with subtle airy luminous tint
     val backgroundGradient = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFFE0F4F4), // Soft mint-teal top
-            Color(0xFFF4FBFB), // Ultra clean teal-white middle
-            Color(0xFFD6ECEC)  // Subtle teal-tinted bottom
+            Color(0xFFF0FDFA), // Airy mint-cyan top accent
+            Color.White,       // Crisp pure white middle
+            Color.White        // Crisp pure white bottom
         )
     )
 
     val accentGradient = Brush.horizontalGradient(
         colors = listOf(
             Color(0xFF007A7E), // Cashier Brand Teal
-            Color(0xFF004D40)  // Deep Brand Teal
+            Color(0xFF0D9488)  // Bright Brand Teal
         )
     )
 
@@ -108,6 +109,7 @@ fun GenericLicenseLoginScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -115,20 +117,17 @@ fun GenericLicenseLoginScreen(
             // Header Logo / Visual Anchor
             Surface(
                 modifier = Modifier
-                    .size(88.dp)
-                    .shadow(8.dp, RoundedCornerShape(20.dp), spotColor = Color(0xFF007A7E).copy(alpha = 0.3f)),
-                shape = RoundedCornerShape(20.dp),
-                color = Color(0xFF067C80),
-                border = BorderStroke(2.dp, Color.White.copy(alpha = 0.8f))
+                    .size(96.dp)
+                    .shadow(6.dp, RoundedCornerShape(22.dp), spotColor = Color(0xFF007A7E).copy(alpha = 0.25f)),
+                shape = RoundedCornerShape(22.dp),
+                color = Color.Transparent
             ) {
                 if (logoDrawableResId != null) {
                     Image(
                         painter = painterResource(id = logoDrawableResId),
                         contentDescription = "App Logo",
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(20.dp))
+                        modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     // Fallback visual icon if no logo resource is provided
@@ -165,14 +164,14 @@ fun GenericLicenseLoginScreen(
                 modifier = Modifier.padding(top = 4.dp, bottom = 24.dp)
             )
 
-            // Main Glassmorphism Card Container
+            // Main Clean Card Container
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, Color(0xFF007A7E).copy(alpha = 0.15f), RoundedCornerShape(24.dp)),
+                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(24.dp)),
                 shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.92f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -248,11 +247,19 @@ fun GenericLicenseLoginScreen(
                     OutlinedTextField(
                         value = secretKeyInput,
                         onValueChange = {
-                            secretKeyInput = it
+                            secretKeyInput = it.uppercase(java.util.Locale.ROOT)
                             errorMessage = null
                         },
-                        label = { Text("Masukkan Lisensi Key") },
+                        label = { Text("Masukkan Lisensi Key (Huruf Kapital)") },
                         placeholder = { Text("Contoh: KEY-XXXX-XXXX") },
+                        supportingText = {
+                            Text(
+                                text = "Wajib memasukkan huruf kapital semua (A-Z)",
+                                fontSize = 11.sp,
+                                color = Color(0xFF007A7E),
+                                fontWeight = FontWeight.Medium
+                            )
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.Key,
@@ -263,6 +270,7 @@ fun GenericLicenseLoginScreen(
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
                             keyboardType = KeyboardType.Text,
                             imeAction = ImeAction.Done
                         ),
@@ -374,7 +382,7 @@ fun GenericLicenseLoginScreen(
                         Button(
                             onClick = {
                                 focusManager.clearFocus()
-                                val rawKey = secretKeyInput.trim()
+                                val rawKey = secretKeyInput.trim().uppercase(java.util.Locale.ROOT)
                                 if (rawKey.isBlank()) {
                                     errorMessage = "Kunci lisensi wajib diisi!"
                                     return@Button
@@ -473,7 +481,7 @@ fun GenericLicenseLoginScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "1. Salin kode HWID di atas dengan mengetuknya.\n2. Klik 'Get Lisensi Key' untuk mengirim HWID ke Admin Telegram.\n3. Masukkan Lisensi Key yang diterima, lalu klik 'Login'.",
+                        text = "1. Salin kode HWID di atas dengan mengetuknya.\n2. Klik 'Get Lisensi Key' untuk mengirim HWID ke Admin Telegram.\n3. Masukkan Lisensi Key (wajib huruf kapital semua), lalu klik 'Login'.\n4. Kunci Lisensi ini mendukung hingga 2 perangkat (Admin & Kasir) secara bersamaan.",
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
                         color = Color(0xFF3F4948)

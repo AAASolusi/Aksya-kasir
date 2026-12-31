@@ -96,7 +96,12 @@ class AppUpdateManager(private val context: Context) {
 
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return@withContext UpdateCheckResult.Error("Gagal memeriksa update (HTTP ${response.code})")
+                    val errMsg = when (response.code) {
+                        404 -> "Rilis belum ditemukan (HTTP 404). Pastikan repositori Publik dan sudah ada Release + file APK yang diunggah di GitHub."
+                        403 -> "Batas akses GitHub sementara (HTTP 403). Silakan coba lagi beberapa saat."
+                        else -> "Gagal memeriksa update (HTTP ${response.code})"
+                    }
+                    return@withContext UpdateCheckResult.Error(errMsg)
                 }
 
                 val bodyString = response.body?.string()
@@ -183,7 +188,7 @@ class AppUpdateManager(private val context: Context) {
                 val apkUrl = json.optString("apkUrl", "")
                 val changelog = json.optString("changelog", "Pembaruan versi terbaru.")
                 val force = json.optBoolean("forceUpdate", false)
-                val releaseDate = json.optString("releaseDate", null)
+                val releaseDate = json.optString("releaseDate", "").takeIf { it.isNotBlank() && it != "null" }
                 val size = json.optLong("fileSizeBytes", 0L)
 
                 if (apkUrl.isBlank()) return null
@@ -204,16 +209,26 @@ class AppUpdateManager(private val context: Context) {
     }
 
     private fun isNewerVersion(remoteCode: Int, remoteName: String): Boolean {
-        if (remoteCode > currentVersionCode) return true
-        if (remoteCode < currentVersionCode && remoteCode > 0) return false
+        // Bandingkan semantic version string terlebih dahulu (contoh: "1.3" vs "1.3", "1.4" vs "1.3", "1.2.0" vs "1.3.0")
+        val comparison = compareVersionStrings(remoteName, currentVersionName)
+        if (comparison > 0) return true
+        if (comparison < 0) return false
 
-        // Jika versionCode sama atau 0, bandingkan semantic version string (misal "1.2.0" vs "1.0")
-        return compareVersionStrings(remoteName, currentVersionName) > 0
+        // Jika versi teks identik (misal sama-sama "1.3"), cek apakah remote versionCode lebih tinggi (jika ada nilai valid)
+        if (remoteCode > 0 && currentVersionCode > 0) {
+            return remoteCode > currentVersionCode
+        }
+
+        return false
     }
 
     private fun compareVersionStrings(v1: String, v2: String): Int {
-        val parts1 = v1.replace(Regex("[^0-9.]"), "").split(".").mapNotNull { it.toIntOrNull() }
-        val parts2 = v2.replace(Regex("[^0-9.]"), "").split(".").mapNotNull { it.toIntOrNull() }
+        val clean1 = v1.removePrefix("v").removePrefix("V").trim()
+        val clean2 = v2.removePrefix("v").removePrefix("V").trim()
+
+        val parts1 = clean1.split(".").mapNotNull { it.replace(Regex("[^0-9]"), "").toIntOrNull() }
+        val parts2 = clean2.split(".").mapNotNull { it.replace(Regex("[^0-9]"), "").toIntOrNull() }
+
         val maxLen = maxOf(parts1.size, parts2.size)
         for (i in 0 until maxLen) {
             val num1 = parts1.getOrElse(i) { 0 }
@@ -378,7 +393,7 @@ class AppUpdateManager(private val context: Context) {
     }
 
     companion object {
-        // Default Endpoint: contoh endpoint update atau GitHub raw / releases
-        const val DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/yudiprahara3/kasir-pos/main/version.json"
+        // Default Official GitHub Releases API Endpoint
+        const val DEFAULT_UPDATE_URL = "https://api.github.com/repos/AAASolusi/Aksya-kasir/releases/latest"
     }
 }

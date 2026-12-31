@@ -1,0 +1,342 @@
+================================================================================
+                    DOKUMEN PROPOSAL TEKNIS & SPESIFIKASI PRODUK
+                      PRODUCT REQUIREMENTS DOCUMENT (PRD) & WORKFLOW
+                                   AKSYA KASIR PRO
+================================================================================
+
+Nomor Dokumen   : PRD-AKSYA-2026-V1.5
+Versi Aplikasi  : Aksya Kasir Pro v1.5 (Aksya Kasir Engine)
+Pengembang      : AAA Solusi Tech
+Platform Target : Android OS (Native Kotlin & Jetpack Compose)
+Arsitektur Data : Offline-First (Room SQLite) & Cloud Real-time Sync (Firebase)
+Masa Berlaku    : 2026 - Seterusnya
+
+--------------------------------------------------------------------------------
+1. RINGKASAN EKSEKUTIF (EXECUTIVE SUMMARY)
+--------------------------------------------------------------------------------
+Aksya Kasir Pro adalah sistem aplikasi Point of Sale (POS), manajemen inventaris, 
+dan pembukuan keuangan toko ritel/UMKM modern berbasis Android. 
+
+Aplikasi ini mengusung konsep Hybrid Architecture (Offline-First dengan Realtime 
+Cloud Synchronization), memungkinkan kasir tetap dapat melayani transaksi secara 
+cepat tanpa internet, sekaligus secara otomatis menyinkronkan data keuangan dan 
+stok ke cloud saat terhubung ke jaringan internet.
+
+Keunggulan utama sistem ini mencakup arsitektur Multi-Device License yang mengizinkan 
+1 Kunci Lisensi Toko digunakan bersamaan di 2 perangkat fisik (Perangkat Admin dan 
+Perangkat Kasir), didukung oleh sistem otorisasi restock barang dua arah (Two-Way 
+Stock Approval Workflow) untuk mencegah kecurangan dan selisih stok fisik.
+
+
+--------------------------------------------------------------------------------
+2. LATAR BELAKANG & TUJUAN PENGEMBANGAN
+--------------------------------------------------------------------------------
+2.1 Latar Belakang:
+Banyak pelaku UMKM dan ritel menghadapi kendala operasional seperti:
+a. Ketergantungan penuh pada koneksi internet pada aplikasi kasir cloud konvensional.
+b. Kecurangan atau salah catat saat barang dari supplier tiba di toko.
+c. Tingginya biaya langganan jika harus membeli lisensi terpisah untuk kasir dan pemilik.
+d. Kurangnya transparansi pembukuan kas laci harian antar pergantian staf kasir.
+
+2.2 Tujuan Sistem:
+a. Menyediakan kasir offline yang instan, responsif, dan tidak terganggu mati lampu/sinyal.
+b. Menghubungkan perangkat Kasir dan Admin secara real-time melalui 1 Kunci Lisensi.
+c. Memberikan kontrol verifikasi barang masuk oleh Admin sebelum stok diakumulasi.
+d. Mempermudah pencetakan nota fisik via Bluetooth Thermal Printer dan nota digital WhatsApp.
+
+
+--------------------------------------------------------------------------------
+3. PRODUCT REQUIREMENTS DOCUMENT (PRD)
+--------------------------------------------------------------------------------
+
+3.1 IDENTITAS & SPESIFIKASI TEKNIS
+- Bahasa Pemrograman : 100% Kotlin
+- UI Framework       : Jetpack Compose (Material Design 3 - M3)
+- Database Lokal     : Room Database SQLite (AppDatabase v9)
+- Backend Cloud      : Firebase Realtime Database REST API
+- Keamanan Kripto    : SHA-256 Password Hashing & Hardware ID (HWID) Binding
+- Integrasi Hardware : Bluetooth Thermal Printer (ESC/POS 58mm & 80mm), CameraX Barcode Scanner
+
+3.2 PERSONA PENGGUNA & HAK AKSES (USER ROLES)
+
+A. PERAN KASIR (STAF OPERASIONAL MEJA KASIR):
+   - Perangkat : Smartphone / Tablet Kasir di Meja Kasir.
+   - Hak Akses :
+     1. Melayani transaksi kasir (Point of Sale / POS).
+     2. Scan barcode produk via kamera internal maupun barcode scanner eksternal.
+     3. Mengelola keranjang belanja, kuantitas item, dan diskon per item/total.
+     4. Menerima pembayaran: Tunai (auto-hitung kembalian), QRIS, Transfer, dan Piutang.
+     5. Mencetak struk ke printer Bluetooth dan mengirim nota digital via WhatsApp.
+     6. Menginput pengajuan barang masuk (restock) dari supplier (status: PENDING).
+     7. Mengelola kas modal awal dan tutup shift kasir (Cash Drawer).
+   - Batasan : Tidak dapat melihat laporan laba bersih, tidak dapat menghapus produk,
+     tidak dapat mengubah harga modal, dan tidak dapat memverifikasi stok masuk mandiri.
+
+B. PERAN ADMINISTRATOR / OWNER (PEMILIK TOKO):
+   - Perangkat : Smartphone Pemilik Toko / Tablet Admin.
+   - Hak Akses :
+     1. Hak akses penuh atas seluruh fitur kasir dan manajemen toko.
+     2. Dashboard Laporan Keuangan: Omzet, Laba Kotor, Laba Bersih, Pengeluaran, Piutang.
+     3. Verifikasi & Approval Pengajuan Stok Masuk (Setujui / Tolak Restock Supplier).
+     4. Manajemen Katalog: Tambah, edit harga jual, harga modal, stok, dan kategori barang.
+     5. Manajemen Pengguna: Ubah PIN Admin, PIN Kasir, dan hak akses perangkat.
+     6. Backup & Restore database lokal dan manajemen sinkronisasi cloud Firebase.
+     7. Pemantauan Audit Trail (Catatan log aktivitas kritis dan keamanan).
+
+3.3 KEBUTUHAN FUNGSIONAL UTAMA (FUNCTIONAL REQUIREMENTS)
+
+A. MODUL LISENSI & PROTEKSI PERANGKAT (MULTI-DEVICE HWID BINDING):
+   - Sistem menghasilkan Hardware ID (HWID) permanen berdasarkan SHA-256 identitas 
+     perangkat keras (Build Board, Model, dan Secure Android ID).
+   - 1 Kunci Lisensi Toko secara default mengizinkan hingga 2 Perangkat Aktif 
+     (1 Slot Perangkat Admin + 1 Slot Perangkat Kasir).
+   - Perangkat kedua yang memasukkan kunci lisensi yang sama otomatis terdaftar 
+     sebagai perangkat ke-2 tanpa ditolak sistem.
+   - Auto-Restore data toko dari cloud ke perangkat baru saat lisensi pertama kali aktif.
+   - Perlindungan kedaluwarsa lisensi (Expiry Date) dan pencabutan akses jarak jauh.
+
+B. MODUL POINT OF SALE (POS) & TRANSAKSI:
+   - Pencarian instan berdasarkan nama produk, SKU, barcode, atau filter kategori.
+   - Pemindai barcode kamera real-time dengan tombol senter (flash) dan switch kamera.
+   - Dukungan multi metode bayar:
+     * Tunai : Menghitung kembalian uang pecahan otomatis.
+     * QRIS : Menampilkan QR code dinamis toko / upload QRIS statis.
+     * Transfer Bank : Menampilkan nomor rekening dan nama bank tujuan.
+     * Piutang / Bon : Mencatat transaksi atas nama pelanggan dengan jatuh tempo.
+   - Diskon fleksibel: Nominal rupiah atau persentase, per item maupun global.
+
+C. MODUL PENCETAKAN STRUK & DOKUMEN:
+   - Kompatibilitas Bluetooth ESC/POS printer ukuran 58mm dan 80mm.
+   - Header struk kustom: Nama toko, alamat, nomor telepon, logo toko.
+   - Footer struk kustom: Catatan terima kasih, kebijakan retur, atau sosial media.
+   - Fitur ekspor nota digital berformat PDF / Gambar dan kirim nota via WhatsApp.
+
+D. MODUL MANAJEMEN INVENTARIS & ALUR STOK MASUK DUA ARAH:
+   - Pencatatan stok minimum dan indikator stok menipis (Low Stock Alert).
+   - Pengajuan Barang Masuk (Incoming Stock Request):
+     Kasir menginput nomor surat jalan, nama supplier, daftar produk, dan jumlah fisik.
+     Status awal pengajuan adalah "PENDING".
+   - Panel Verifikasi Admin:
+     Admin memeriksa fisik barang vs pengajuan. 
+     Jika disetujui (Approved), stok produk bertambah otomatis. 
+     Jika ditolak (Rejected), stok tidak berubah dan alasan penolakan tercatat di log.
+
+E. MODUL KEUANGAN & TUTUP SHIFT KASIR (CASH DRAWER):
+   - Modal Kas Awal: Input saldo kas sebelum kasir mulai berjualan.
+   - Pencatatan Pengeluaran Operasional (Beli pulsa listrik, makan siang, ATK, dll).
+   - Tutup Shift Harian: Sistem menghitung total uang yang harus ada di laci vs 
+     input uang fisik nyata dari kasir, serta menampilkan selisih (surplus/minus).
+   - Laporan Laba Rugi Akurat: Laba = Harga Jual - Harga Modal Pokok (HPP) - Biaya Operasional.
+
+F. MODUL SINKRONISASI CLOUD (FIREBASE REALTIME DATABASE):
+   - Struktur database terisolasi per toko: /stores/{licenseKey}/...
+   - Sinkronisasi otomatis transaksi kasir, katalog produk, dan stok masuk.
+   - Memungkinkan Admin memantau penjualan dari luar toko secara real-time.
+
+G. MODUL KEAMANAN & AUDIT TRAIL:
+   - PIN Admin terproteksi dengan SHA-256 Hashing.
+   - Penyimpanan ganda (Room Database UPSERT + SharedPreferences) agar PIN tidak hilang.
+   - Audit Log mencatat tanggal, jam, pengguna, dan detail aksi setiap kali terjadi 
+     perubahan PIN, persetujuan stok, pengeditan harga, atau penghapusan data.
+
+
+--------------------------------------------------------------------------------
+4. WORKFLOW & STANDAR OPERASIONAL PROSEDUR (SOP)
+--------------------------------------------------------------------------------
+
+4.1 WORKFLOW AKTIVASI LISENSI 2 PERANGKAT (ADMIN & KASIR)
+--------------------------------------------------------------------------------
+[ Langkah 1: Aktivasi Perangkat Admin ]
+  1. Pengguna membuka aplikasi di HP Admin -> Masuk ke layar aktivasi lisensi.
+  2. Pengguna menyalin kode HWID (Contoh: AKS-0A57-22CF-7255-7A5F).
+  3. Hubungi penyedia lisensi untuk mendapatkan Kunci Lisensi (Contoh: TOKO-BERKAH).
+  4. Masukkan Kunci Lisensi -> Klik [Login].
+  5. Server Firebase mendaftarkan HWID Perangkat 1 sebagai "Perangkat ke-1".
+  6. Admin mengatur nama toko, alamat, dan menginput produk awal.
+
+[ Langkah 2: Aktivasi Perangkat Kasir ]
+  1. Pasang aplikasi Aksya Kasir Pro di HP/Tablet Kasir.
+  2. Masukkan Kunci Lisensi yang sama persis: "TOKO-BERKAH".
+  3. Klik [Login].
+  4. Server Firebase mendeteksi kuota 2 perangkat masih tersedia (Slot 2 terbuka).
+  5. HWID Perangkat Kasir otomatis diikat sebagai "Perangkat ke-2".
+  6. Aplikasi otomatis menjalankan fungsi Auto-Restore: Seluruh produk, harga, 
+     dan data dari Perangkat Admin terunduh otomatis ke Perangkat Kasir.
+  7. Perangkat Kasir siap digunakan melayani pembeli.
+
+
+4.2 WORKFLOW TRANSAKSI PENJUALAN KASIR (POS)
+--------------------------------------------------------------------------------
+ [Pembeli Membawa Barang ke Kasir]
+                │
+                ▼
+ [Kasir Scan Barcode Produk / Cari di Katalog]
+                │
+                ▼
+ [Item Masuk ke Keranjang Belanja]
+   ├── Tambah / Kurang Jumlah (Qty)
+   └── Tambah Diskon (Item / Total Transaksi)
+                │
+                ▼
+ [Pilih Metode Pembayaran]
+   ├── TUNAI    : Kasir ketik uang diterima -> Layar hitung kembalian otomatis.
+   ├── QRIS     : Pembeli scan QRIS di layar -> Kasir konfirmasi bayar.
+   ├── TRANSFER : Pembeli transfer rekening -> Kasir cek bukti bayar.
+   └── PIUTANG  : Pilih nama pelanggan terdaftar -> Jatuh tempo tercatat.
+                │
+                ▼
+ [Tekan Tombol "Selesaikan Transaksi"]
+                │
+                ├─► Database Lokal: Stok produk otomatis terpotong.
+                ├─► Printer Bluetooth: Struk fisik tercetak otomatis.
+                ├─► WhatsApp (Opsional): Kirim nota PDF ke nomor pembeli.
+                └─► Firebase Cloud: Data penjualan otomatis tersinkron ke HP Admin.
+
+
+4.3 WORKFLOW ALUR RESTOCK BARANG DUA ARAH (INCOMING STOCK APPROVAL)
+--------------------------------------------------------------------------------
+ [Supplier Mengirim Barang ke Toko]
+                │
+                ▼
+ [Kasir Fisik Menerima Barang di Toko]
+                │
+                ▼
+ [Kasir Buka Menu: "Pengajuan Barang Masuk"]
+   ├── Input Nomor Faktur / Surat Jalan Supplier
+   ├── Pilih Produk & Masukkan Kuantitas Fisik Barang
+   └── Klik "Kirim Pengajuan ke Admin"
+                │
+                ▼
+ [Status Pengajuan: "PENDING"]
+ *Catatan: Stok barang di kasir BELUM bertambah untuk mencegah selisih fiktif.
+                │
+                ▼ (Sinkronisasi Otomatis via Firebase Cloud)
+                │
+ [Notifikasi Masuk di HP Pemilik / Admin]
+                │
+                ▼
+ [Admin Memeriksa Detail Pengajuan Barang]
+                │
+       ┌────────┴────────┐
+       ▼                 ▼
+ [SETUJUI / APPROVE]   [TOLAK / REJECT]
+       │                 │
+       ├─► Status: APPROVED             ├─► Status: REJECTED
+       ├─► Stok produk otomatis         ├─► Stok produk tidak berubah.
+       │   diakumulasikan ke sistem.    ├─► Alasan penolakan dikirim ke kasir.
+       └─► Tercatat di Audit Log.       └─► Tercatat di Audit Log.
+
+
+4.4 WORKFLOW PERGANTIAN PERAN & KEAMANAN PIN ADMIN
+--------------------------------------------------------------------------------
+ 1. Secara default, aplikasi berada pada Mode KASIR untuk keamanan operasional.
+ 2. Saat Pemilik ingin melihat Laporan Laba Rugi atau Pengaturan Sensitif:
+    - Ketuk badge role [KASIR] di bagian header atas dashboard.
+    - Dialog verifikasi keamanan meminta [PIN Admin].
+    - Masukkan PIN Admin (Default: 888888 atau PIN kustom yang telah diubah).
+    - Sistem memverifikasi kecocokan hash SHA-256.
+ 3. Hak akses beralih menjadi [ADMIN]:
+    - Seluruh menu laporan, verifikasi stok, dan pengaturan terbuka.
+ 4. Setelah selesai, Admin cukup mengetuk tombol [Beralih ke Kasir] agar aplikasi 
+    kembali terkunci dan aman digunakan oleh staf kasir.
+
+
+4.5 WORKFLOW TUTUP SHIFT & REKAP KAS LACI (CASH DRAWER)
+--------------------------------------------------------------------------------
+ 1. Di awal hari / awal shift, kasir memasukkan nominal "Modal Kas Awal".
+ 2. Sepanjang hari, sistem merekam otomatis:
+    - Arus kas masuk dari penjualan tunai.
+    - Arus kas keluar dari input pengeluaran operasional toko.
+ 3. Di akhir hari / pergantian shift, kasir membuka menu [Tutup Shift]:
+    - Sistem menampilkan ringkasan perhitungan sistem:
+      (Modal Awal + Penjualan Tunai - Pengeluaran Toko = Saldo Seharusnya).
+ 4. Kasir menghitung uang fisik di laci dan menginput nominal riil.
+ 5. Sistem secara transparan menampilkan status:
+    - SESUAI (Selisih Rp 0)
+    - LEBIH / SURPLUS (Uang fisik lebih banyak dari sistem)
+    - KURANG / MINUS (Uang fisik kurang dari sistem)
+ 6. Kasir menekan [Cetak Rekap Shift] pada printer Bluetooth dan menyerahkan 
+    rekap beserta uang fisik kepada pemilik toko.
+
+
+--------------------------------------------------------------------------------
+5. SKEMA DATA ENTITAS UTAMA (DATABASE SCHEMA)
+--------------------------------------------------------------------------------
+
+1. ENTITAS PRODUK (products):
+   - id (PrimaryKey, AutoGenerate Int)
+   - name (Nama Barang, String)
+   - sku / barcode (Kode Barcode, String)
+   - price (Harga Jual, Double)
+   - costPrice (Harga Modal Pokok / HPP, Double)
+   - stockQuantity (Sisa Stok Fisik, Int)
+   - categoryId (Relasi ke Kategori, Int)
+   - isFavorite (Tandai Produk Favorit, Boolean)
+
+2. ENTITAS TRANSAKSI (transactions):
+   - id (Nomor Faktur Transaksi, String)
+   - timestamp (Waktu Transaksi, Long)
+   - customerName (Nama Pembeli / Umum, String)
+   - totalAmount (Total Nilai Transaksi, Double)
+   - paidAmount (Nominal Uang Dibayarkan, Double)
+   - discountAmount (Potongan Diskon, Double)
+   - paymentMethod (TUNAI / QRIS / TRANSFER / PIUTANG, String)
+   - paymentStatus (LUNAS / BELUM_LUNAS, String)
+   - itemsJson (Daftar Rincian Barang yang Dibeli, JSON String)
+
+3. ENTITAS PENGAJUAN STOK MASUK (incoming_stock_requests):
+   - id (PrimaryKey, AutoGenerate Long)
+   - batchNumber (Nomor Batch Pengajuan, String)
+   - submittedByPhone (Nomor Akun Staf Pengaju, String)
+   - submittedByName (Nama Kasir Pengaju, String)
+   - submittedAt (Waktu Pengajuan, Long)
+   - notes (Nomor Surat Jalan Supplier, String)
+   - totalQuantity (Total Unit Barang Masuk, Int)
+   - status (PENDING / APPROVED / REJECTED, String)
+   - verifiedByName (Nama Admin yang Memverifikasi, String?)
+   - verifiedAt (Waktu Verifikasi, Long?)
+   - rejectionReason (Alasan jika Ditolak, String?)
+
+4. ENTITAS PENGGUNA & PERANGKAT (app_users):
+   - phone (Nomor HP Pengguna, PrimaryKey String)
+   - pin (Hash SHA-256 PIN Akses, String)
+   - activeUntil (Masa Aktif Akun, Long)
+   - deviceId (Kuncian HWID Perangkat, String?)
+   - isAdmin (True = Admin, False = Kasir, Boolean)
+   - username (Nama Lengkap Staf, String)
+
+
+--------------------------------------------------------------------------------
+6. ANALISIS KEUNGGULAN SISTEM UNTUK PROPOSAL
+--------------------------------------------------------------------------------
+
+1. EFISIENSI BIAYA INVESTASI (COST EFFICIENCY):
+   Tidak memerlukan PC/Komputer kasir yang mahal dan boros listrik. Cukup 
+   menggunakan smartphone atau tablet Android yang sudah dimiliki toko.
+
+2. KEAMANAN DUA LAPIS (ANTI-FRAUD INVENTORY):
+   Kasir tidak dapat memanipulasi stok fisik secara sepihak. Setiap penambahan 
+   stok supplier wajib divalidasi dan disetujui oleh Owner melalui perangkat Admin.
+
+3. 1 LISENSI UNTUK 2 PERANGKAT (MULTI-DEVICE ECOSYSTEM):
+   Biaya lisensi menjadi sangat terjangkau karena 1 Kunci Lisensi langsung 
+   mengcover 2 perangkat operasional (1 di Meja Kasir dan 1 di Saku Pemilik).
+
+4. KETAHANAN OPERASIONAL TINGGI (OFFLINE-FIRST RESILIENCE):
+   Transaksi kasir tidak akan pernah terhenti meskipun internet provider mati, 
+   karena seluruh proses transaksi dikerjakan di database lokal Android.
+
+
+--------------------------------------------------------------------------------
+7. KESIMPULAN & PENUTUP
+--------------------------------------------------------------------------------
+Aksya Kasir Pro menghadirkan solusi teknologi kasir komprehensif, modern, dan 
+terstandarisasi bagi pelaku bisnis ritel. Integrasi antara kemudahan transaksi 
+kasir, keamanan persetujuan stok barang masuk, dan sinkronisasi multi-perangkat 
+menjadikan aplikasi ini siap diimplementasikan untuk meningkatkan profitabilitas 
+dan efisiensi operasional usaha.
+
+Dibuat dan Disahkan oleh:
+Tim Pengembang Aksya Solusi Tech
+Tanggal Dokumen: 29 September 2026
+================================================================================

@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.example.BuildConfig
 import com.example.CashierViewModel
 import com.example.R
 import com.example.repository.LicenseRepositoryImpl
@@ -49,7 +50,7 @@ fun LoginScreen(viewModel: CashierViewModel) {
         initialErrorMessage = initialExpiredMsg,
         appName = "Aksya Kasir Pro",
         appSubtitle = "Lisensi Aplikasi & Proteksi Perangkat",
-        appFooter = "Aksya Kasir Engine v1.0 • Powered by AAA Solusi",
+        appFooter = "Aksya Kasir Engine v${BuildConfig.VERSION_NAME} • Powered by AAA Solusi",
         telegramAdminUrl = "https://t.me/sunriseindonesia1",
         logoDrawableResId = R.drawable.ic_cashier_logo,
         onVerifyAndActivate = { inputKey ->
@@ -63,8 +64,19 @@ fun LoginScreen(viewModel: CashierViewModel) {
                         context,
                         inputKey.trim(),
                         deviceHwid,
-                        result.expiry
+                        result.expiry,
+                        resolvedCloudKey = result.resolvedKey
                     )
+                    // Instantly restore custom PIN hashes if returned by license server
+                    if (!result.adminPinHash.isNullOrBlank() || !result.kasirPinHash.isNullOrBlank()) {
+                        val sp = context.getSharedPreferences("aksya_kasir_prefs", Context.MODE_PRIVATE)
+                        val ed = sp.edit()
+                        if (!result.adminPinHash.isNullOrBlank()) ed.putString("custom_admin_pin_hash", result.adminPinHash)
+                        if (!result.kasirPinHash.isNullOrBlank()) ed.putString("custom_kasir_pin_hash", result.kasirPinHash)
+                        ed.remove("custom_admin_pin_raw")
+                        ed.remove("custom_kasir_pin_raw")
+                        ed.apply()
+                    }
                     GenericLicenseResult.Success(result.expiry)
                 }
                 is LicenseValidationResult.Revoked -> {
@@ -88,6 +100,13 @@ fun LoginScreen(viewModel: CashierViewModel) {
                 "Lisensi Aktif$expiryInfo",
                 Toast.LENGTH_LONG
             ).show()
+            viewModel.syncLicenseToGoogleSheet()
+            viewModel.syncLicenseWithFirebase()
+            viewModel.syncLicenseToFirebase { success, _ ->
+                if (success) {
+                    viewModel.restoreAllDataFromFirebase()
+                }
+            }
             viewModel.resetNavigationToDashboard()
         },
         modifier = Modifier.fillMaxSize()

@@ -18,12 +18,21 @@ enum class LicenseStatusType {
 data class LicenseInfo(
     val status: LicenseStatusType,
     val expiryDate: String?,
-    val remainingDays: Long?
+    val remainingDays: Long?,
+    val licenseKey: String = ""
 )
 
 object LicenseManager {
+    /**
+     * Toggle client-side login interface visibility.
+     * Set to false to bypass the login screen temporarily without disabling Firebase Database
+     * or clearing saved licenses on user devices. Set back to true to re-enable login.
+     */
+    const val ENABLE_LOGIN_INTERFACE = false
+
     private const val PREF_NAME = "aksya_license_prefs"
     private const val KEY_LICENSE_KEY = "license_key"
+    private const val KEY_SYNC_KEY = "license_sync_key"
     private const val KEY_LICENSE_EXPIRY = "license_expiry"
     private const val KEY_IS_LICENSED = "is_licensed"
     private const val KEY_SAVED_HWID = "saved_hwid"
@@ -140,10 +149,12 @@ object LicenseManager {
         val expiry = getSavedLicenseExpiry(context)
         val status = getLicenseStatus(context)
         val days = if (status != LicenseStatusType.EXPIRED) getRemainingDays(expiry) else 0L
+        val key = getSavedLicenseKey(context) ?: ""
         return LicenseInfo(
             status = status,
             expiryDate = expiry,
-            remainingDays = days
+            remainingDays = days,
+            licenseKey = key
         )
     }
 
@@ -197,11 +208,20 @@ object LicenseManager {
     }
 
     /**
-     * Retrieves the saved license key.
+     * Retrieves the saved license key (always uppercase for UI display).
      */
     fun getSavedLicenseKey(context: Context): String? {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         return prefs.getString(KEY_LICENSE_KEY, null)
+    }
+
+    /**
+     * Retrieves the exact Firebase node key casing resolved from Realtime Database during login.
+     * Falls back to [getSavedLicenseKey] if not separately stored.
+     */
+    fun getSyncLicenseKey(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_SYNC_KEY, null)?.takeIf { it.isNotBlank() } ?: getSavedLicenseKey(context)
     }
 
     /**
@@ -210,31 +230,27 @@ object LicenseManager {
     fun getSavedLicenseExpiry(context: Context): String? {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         val expiry = prefs.getString(KEY_LICENSE_EXPIRY, null)
-        if (!expiry.isNullOrBlank()) return expiry
-        // Fallback for default keys
-        val key = getSavedLicenseKey(context)
-        if (key != null && key.equals("yudi", ignoreCase = true)) {
-            return "16/08/2026"
-        }
-        return null
+        return expiry?.takeIf { it.isNotBlank() }
     }
 
     /**
-     * Saves the verified license locally with optional expiry date.
+     * Saves the verified license locally with optional expiry date and resolved Firebase node key.
      */
-    fun saveLicense(context: Context, key: String, hwid: String, expiry: String = "") {
+    fun saveLicense(
+        context: Context,
+        key: String,
+        hwid: String,
+        expiry: String = "",
+        resolvedCloudKey: String = ""
+    ) {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        val resolvedExpiry = if (expiry.isNotBlank()) {
-            expiry
-        } else if (key.equals("yudi", ignoreCase = true)) {
-            "16/08/2026"
-        } else {
-            ""
-        }
+        val normalizedKey = key.trim().uppercase(Locale.ROOT)
+        val syncNodeKey = resolvedCloudKey.trim().ifBlank { normalizedKey }
         prefs.edit()
-            .putString(KEY_LICENSE_KEY, key)
+            .putString(KEY_LICENSE_KEY, normalizedKey)
+            .putString(KEY_SYNC_KEY, syncNodeKey)
             .putString(KEY_SAVED_HWID, hwid)
-            .putString(KEY_LICENSE_EXPIRY, resolvedExpiry)
+            .putString(KEY_LICENSE_EXPIRY, expiry.trim())
             .putBoolean(KEY_IS_LICENSED, true)
             .putBoolean(KEY_WAS_EXPIRED, false)
             .remove(KEY_EXPIRED_DATE)

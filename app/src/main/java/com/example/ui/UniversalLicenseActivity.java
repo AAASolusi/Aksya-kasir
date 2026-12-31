@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.InputFilter;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -209,11 +210,12 @@ public class UniversalLicenseActivity extends Activity {
 
         // Input License
         edtKey = new EditText(this);
-        edtKey.setHint("Masukkan Kunci Lisensi");
+        edtKey.setHint("Masukkan Kunci Lisensi (HURUF KAPITAL)");
         edtKey.setHintTextColor(Color.parseColor("#64748B"));
         edtKey.setTextColor(Color.WHITE);
         edtKey.setTextSize(14f);
-        edtKey.setInputType(InputType.TYPE_CLASS_TEXT);
+        edtKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        edtKey.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
         GradientDrawable bgInput = new GradientDrawable();
         bgInput.setColor(Color.parseColor("#1E293B"));
         bgInput.setCornerRadius(dpToPx(8));
@@ -276,9 +278,13 @@ public class UniversalLicenseActivity extends Activity {
         btnActivate.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                String key = edtKey.getText() != null ? edtKey.getText().toString().trim() : "";
+                String key = edtKey.getText() != null ? edtKey.getText().toString().trim().toUpperCase(java.util.Locale.ROOT) : "";
                 if (key.isEmpty()) {
                     showError("Silakan masukkan kunci lisensi terlebih dahulu.");
+                    return;
+                }
+                if (!key.equals(key.toUpperCase(java.util.Locale.ROOT))) {
+                    showError("Kunci lisensi wajib menggunakan huruf kapital semua (A-Z)!");
                     return;
                 }
                 processActivation(key, deviceHwid, firebaseBaseUrl);

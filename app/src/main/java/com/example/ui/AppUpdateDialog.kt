@@ -245,7 +245,7 @@ fun AppUpdateDialog(
                                     Text(
                                         text = "${formatFileSize(downloadProgress.downloadedBytes)} / ${formatFileSize(downloadProgress.totalBytes)}",
                                         fontSize = 11.sp,
-                                        color = Color(0xFF00796B)
+                                        color = Color(0xFF007A7E)
                                     )
                                 }
                             }
@@ -256,7 +256,7 @@ fun AppUpdateDialog(
                                     .fillMaxWidth()
                                     .height(8.dp)
                                     .clip(RoundedCornerShape(4.dp)),
-                                color = Color(0xFF00796B),
+                                color = Color(0xFF007A7E),
                                 trackColor = Color.White
                             )
 
@@ -282,7 +282,7 @@ fun AppUpdateDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(Icons.Default.DownloadDone, contentDescription = null, modifier = Modifier.size(18.dp))

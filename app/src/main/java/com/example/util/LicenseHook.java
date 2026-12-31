@@ -13,6 +13,12 @@ import com.example.ui.UniversalLicenseActivity;
 public class LicenseHook {
 
     /**
+     * Toggle client-side login interface visibility (keep in sync with LicenseManager.ENABLE_LOGIN_INTERFACE).
+     * Pure Java so Smali callers stay safe with zero Kotlin dependencies.
+     */
+    public static final boolean ENABLE_LOGIN_INTERFACE = false;
+
+    /**
      * Memeriksa lisensi perangkat.
      * Jika lisensi belum aktif / expired:
      * - Langsung mengarahkan ke UniversalLicenseActivity.
@@ -24,6 +30,7 @@ public class LicenseHook {
      */
     public static boolean checkLicense(Activity activity) {
         if (activity == null) return false;
+        if (!ENABLE_LOGIN_INTERFACE) return true;
         try {
             boolean valid = UniversalLicenseActivity.isLicenseValid(activity);
             if (!valid) {

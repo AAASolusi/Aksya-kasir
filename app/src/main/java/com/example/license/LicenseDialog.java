@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.InputFilter;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -265,11 +266,12 @@ public class LicenseDialog implements View.OnClickListener, DialogInterface.OnCa
 
         // Input Box Lisensi
         mEdtKey = new EditText(mActivity);
-        mEdtKey.setHint("Masukkan Kunci Lisensi");
+        mEdtKey.setHint("Masukkan Kunci Lisensi (HURUF KAPITAL)");
         mEdtKey.setHintTextColor(Color.parseColor("#64748B"));
         mEdtKey.setTextColor(Color.WHITE);
         mEdtKey.setTextSize(13f);
-        mEdtKey.setInputType(InputType.TYPE_CLASS_TEXT);
+        mEdtKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        mEdtKey.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
         GradientDrawable bgInput = new GradientDrawable();
         bgInput.setColor(Color.parseColor("#1E293B"));
         bgInput.setCornerRadius(dp(6));
@@ -397,7 +399,7 @@ public class LicenseDialog implements View.OnClickListener, DialogInterface.OnCa
             }
             mActivity.finish();
         } else if (v == mBtnActivate) {
-            String key = mEdtKey.getText() != null ? mEdtKey.getText().toString().trim() : "";
+            String key = mEdtKey.getText() != null ? mEdtKey.getText().toString().trim().toUpperCase(Locale.ROOT) : "";
             if (key.isEmpty()) {
                 mTxtError.setText("Silakan masukkan kunci lisensi.");
                 mTxtError.setVisibility(View.VISIBLE);

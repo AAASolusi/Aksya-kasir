@@ -127,9 +127,86 @@ object DatabaseBackupManager {
             storeObj.put("ownerName", storeConfig.ownerName)
             storeObj.put("isShiftOpen", storeConfig.isShiftOpen)
             storeObj.put("shiftStartTime", storeConfig.shiftStartTime)
+            storeObj.put("shiftStartDate", storeConfig.shiftStartDate)
+            storeObj.put("shiftStartingCash", storeConfig.shiftStartingCash)
+            storeObj.put("shiftOpenedBy", storeConfig.shiftOpenedBy)
             storeObj.put("receiptFooter", storeConfig.receiptFooter)
             root.put("storeConfig", storeObj)
         }
+
+        // 9. Users
+        val users = repository.getUsersList()
+        val userArray = JSONArray()
+        users.forEach { u ->
+            val uObj = JSONObject()
+            uObj.put("phone", u.phone)
+            uObj.put("username", u.username)
+            uObj.put("pin", u.pin)
+            uObj.put("isAdmin", u.isAdmin)
+            uObj.put("activeUntil", u.activeUntil)
+            uObj.put("deviceId", u.deviceId ?: "")
+            uObj.put("storeName", u.storeName)
+            uObj.put("storeAddress", u.storeAddress)
+            userArray.put(uObj)
+        }
+        root.put("users", userArray)
+
+        // 10. Incoming Stock Requests (Pengajuan Barang Masuk Kasir & Verifikasi Admin)
+        val incomingRequests = repository.getAllIncomingRequestsList()
+        val incArray = JSONArray()
+        incomingRequests.forEach { req ->
+            val reqObj = JSONObject()
+            reqObj.put("id", req.id)
+            reqObj.put("batchNumber", req.batchNumber)
+            reqObj.put("submittedByPhone", req.submittedByPhone)
+            reqObj.put("submittedByName", req.submittedByName)
+            reqObj.put("submittedAt", req.submittedAt)
+            reqObj.put("notes", req.notes)
+            reqObj.put("totalItemsCount", req.totalItemsCount)
+            reqObj.put("totalQuantity", req.totalQuantity)
+            reqObj.put("status", req.status)
+            if (req.verifiedByName != null) reqObj.put("verifiedByName", req.verifiedByName)
+            if (req.verifiedAt != null) reqObj.put("verifiedAt", req.verifiedAt)
+            if (req.rejectionReason != null) reqObj.put("rejectionReason", req.rejectionReason)
+
+            val reqItems = repository.getIncomingItemsForRequest(req.id)
+            val itemsArr = JSONArray()
+            reqItems.forEach { itm ->
+                val itmObj = JSONObject()
+                itmObj.put("id", itm.id)
+                itmObj.put("requestId", itm.requestId)
+                itmObj.put("productId", itm.productId)
+                itmObj.put("productName", itm.productName)
+                itmObj.put("productSku", itm.productSku)
+                itmObj.put("currentStockBefore", itm.currentStockBefore)
+                itmObj.put("incomingQuantity", itm.incomingQuantity)
+                if (itm.finalStockAfter != null) itmObj.put("finalStockAfter", itm.finalStockAfter)
+                itemsArr.put(itmObj)
+            }
+            reqObj.put("items", itemsArr)
+            incArray.put(reqObj)
+        }
+        root.put("incomingStock", incArray)
+
+        // 11. Cashier Audit Logs
+        val auditLogs = repository.getAllAuditLogsList()
+        val logArray = JSONArray()
+        auditLogs.forEach { log ->
+            val logObj = JSONObject()
+            logObj.put("id", log.id)
+            logObj.put("timestamp", log.timestamp)
+            logObj.put("actionType", log.actionType)
+            logObj.put("actorName", log.actorName)
+            logObj.put("actorPhone", log.actorPhone)
+            logObj.put("actorRole", log.actorRole)
+            logObj.put("targetItem", log.targetItem)
+            logObj.put("description", log.description)
+            logObj.put("previousValue", log.previousValue)
+            logObj.put("newValue", log.newValue)
+            logObj.put("extraNotes", log.extraNotes)
+            logArray.put(logObj)
+        }
+        root.put("auditLogs", logArray)
 
         return root.toString(2)
     }
@@ -288,10 +365,100 @@ object DatabaseBackupManager {
                 storeName = obj.optString("storeName", "Warkopedia"),
                 storeAddress = obj.optString("storeAddress", ""),
                 ownerName = obj.optString("ownerName", "Owner"),
-                isShiftOpen = obj.optBoolean("isShiftOpen", true),
-                shiftStartTime = obj.optLong("shiftStartTime", System.currentTimeMillis()),
+                isShiftOpen = obj.optBoolean("isShiftOpen", false),
+                shiftStartTime = obj.optLong("shiftStartTime", 0L),
+                shiftStartDate = obj.optString("shiftStartDate", ""),
+                shiftStartingCash = obj.optDouble("shiftStartingCash", 0.0),
+                shiftOpenedBy = obj.optString("shiftOpenedBy", ""),
                 receiptFooter = obj.optString("receiptFooter", "Terima kasih atas kunjungan Anda :)")
             )
+        }
+
+        val usersList = mutableListOf<AppUser>()
+        if (root.has("users")) {
+            val arr = root.getJSONArray("users")
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                usersList.add(
+                    AppUser(
+                        phone = obj.optString("phone", "081234567890"),
+                        pin = obj.optString("pin", "123456"),
+                        activeUntil = obj.optLong("activeUntil", Long.MAX_VALUE),
+                        deviceId = obj.optString("deviceId", "").takeIf { it.isNotBlank() && it != "null" },
+                        isAdmin = obj.optBoolean("isAdmin", false),
+                        username = obj.optString("username", "User"),
+                        storeName = obj.optString("storeName", ""),
+                        storeAddress = obj.optString("storeAddress", "")
+                    )
+                )
+            }
+        }
+
+        val incomingRequestsList = mutableListOf<IncomingStockRequest>()
+        val incomingItemsList = mutableListOf<IncomingStockItem>()
+        if (root.has("incomingStock")) {
+            val arr = root.getJSONArray("incomingStock")
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val reqId = obj.optLong("id", (i + 1).toLong())
+                incomingRequestsList.add(
+                    IncomingStockRequest(
+                        id = reqId,
+                        batchNumber = obj.optString("batchNumber", "BM-${System.currentTimeMillis()}-$i"),
+                        submittedByPhone = obj.optString("submittedByPhone", "-"),
+                        submittedByName = obj.optString("submittedByName", "Kasir"),
+                        submittedAt = obj.optLong("submittedAt", System.currentTimeMillis()),
+                        notes = obj.optString("notes", ""),
+                        totalItemsCount = obj.optInt("totalItemsCount", 0),
+                        totalQuantity = obj.optInt("totalQuantity", 0),
+                        status = obj.optString("status", "PENDING"),
+                        verifiedByName = obj.optString("verifiedByName", "").takeIf { it.isNotBlank() && it != "null" },
+                        verifiedAt = if (obj.has("verifiedAt") && !obj.isNull("verifiedAt")) obj.optLong("verifiedAt") else null,
+                        rejectionReason = obj.optString("rejectionReason", "").takeIf { it.isNotBlank() && it != "null" }
+                    )
+                )
+
+                val itmsArr = obj.optJSONArray("items") ?: JSONArray()
+                for (j in 0 until itmsArr.length()) {
+                    val itmObj = itmsArr.optJSONObject(j) ?: continue
+                    incomingItemsList.add(
+                        IncomingStockItem(
+                            id = itmObj.optLong("id", 0L),
+                            requestId = reqId,
+                            productId = itmObj.optInt("productId", 0),
+                            productName = itmObj.optString("productName", "Barang"),
+                            productSku = itmObj.optString("productSku", ""),
+                            currentStockBefore = itmObj.optInt("currentStockBefore", 0),
+                            incomingQuantity = itmObj.optInt("incomingQuantity", 0),
+                            finalStockAfter = if (itmObj.has("finalStockAfter") && !itmObj.isNull("finalStockAfter")) itmObj.optInt("finalStockAfter") else null
+                        )
+                    )
+                }
+            }
+        }
+
+        // 11. Audit Logs
+        val auditLogsList = mutableListOf<CashierAuditLog>()
+        val logsArray = root.optJSONArray("auditLogs")
+        if (logsArray != null) {
+            for (i in 0 until logsArray.length()) {
+                val obj = logsArray.optJSONObject(i) ?: continue
+                auditLogsList.add(
+                    CashierAuditLog(
+                        id = obj.optLong("id", 0L),
+                        timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                        actionType = obj.optString("actionType", "ACTIVITY"),
+                        actorName = obj.optString("actorName", "Kasir"),
+                        actorPhone = obj.optString("actorPhone", ""),
+                        actorRole = obj.optString("actorRole", "KASIR"),
+                        targetItem = obj.optString("targetItem", "-"),
+                        description = obj.optString("description", ""),
+                        previousValue = obj.optString("previousValue", ""),
+                        newValue = obj.optString("newValue", ""),
+                        extraNotes = obj.optString("extraNotes", "")
+                    )
+                )
+            }
         }
 
         repository.restoreFullDatabase(
@@ -302,12 +469,18 @@ object DatabaseBackupManager {
             promos = promosList,
             transactions = transactionsList,
             transactionItems = transactionItemsList,
-            storeConfig = storeConfig
+            storeConfig = storeConfig,
+            users = usersList,
+            incomingRequests = incomingRequestsList,
+            incomingItems = incomingItemsList,
+            auditLogs = auditLogsList
         )
 
         return "Restore Berhasil!\n" +
                 "• ${categoriesList.size} Kategori\n" +
                 "• ${productsList.size} Produk\n" +
+                "• ${incomingRequestsList.size} Pengajuan Stok Masuk\n" +
+                "• ${auditLogsList.size} Log Audit Aktivitas\n" +
                 "• ${customersList.size} Pelanggan\n" +
                 "• ${transactionsList.size} Transaksi\n" +
                 "• ${expensesList.size} Pengeluaran"

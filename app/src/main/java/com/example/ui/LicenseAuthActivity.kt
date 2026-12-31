@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import com.example.BuildConfig
 import com.example.R
 import com.example.repository.LicenseRepositoryImpl
 import com.example.repository.LicenseValidationResult
@@ -49,7 +50,7 @@ class LicenseAuthActivity : ComponentActivity() {
                 initialErrorMessage = initialExpiredMsg,
                 appName = intent.getStringExtra(EXTRA_APP_NAME) ?: "Aksya Kasir Pro",
                 appSubtitle = intent.getStringExtra(EXTRA_APP_SUBTITLE) ?: "Lisensi Aplikasi & Proteksi Perangkat",
-                appFooter = intent.getStringExtra(EXTRA_APP_FOOTER) ?: "Aksya Kasir Engine v1.0 • Powered by AAA Solusi",
+                appFooter = intent.getStringExtra(EXTRA_APP_FOOTER) ?: "Aksya Kasir Engine v${BuildConfig.VERSION_NAME} • Powered by AAA Solusi",
                 telegramAdminUrl = intent.getStringExtra(EXTRA_TELEGRAM_URL) ?: "https://t.me/sunriseindonesia1",
                 logoDrawableResId = R.drawable.ic_cashier_logo,
                 onVerifyAndActivate = { inputKey ->
@@ -62,8 +63,18 @@ class LicenseAuthActivity : ComponentActivity() {
                                 context,
                                 inputKey.trim(),
                                 deviceHwid,
-                                result.expiry
+                                result.expiry,
+                                resolvedCloudKey = result.resolvedKey
                             )
+                            if (!result.adminPinHash.isNullOrBlank() || !result.kasirPinHash.isNullOrBlank()) {
+                                val sp = context.getSharedPreferences("aksya_kasir_prefs", Context.MODE_PRIVATE)
+                                val ed = sp.edit()
+                                if (!result.adminPinHash.isNullOrBlank()) ed.putString("custom_admin_pin_hash", result.adminPinHash)
+                                if (!result.kasirPinHash.isNullOrBlank()) ed.putString("custom_kasir_pin_hash", result.kasirPinHash)
+                                ed.remove("custom_admin_pin_raw")
+                                ed.remove("custom_kasir_pin_raw")
+                                ed.apply()
+                            }
                             GenericLicenseResult.Success(result.expiry)
                         }
                         is LicenseValidationResult.Revoked -> {

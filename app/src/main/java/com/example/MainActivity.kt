@@ -1,5 +1,8 @@
 package com.example
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Bundle
 import android.widget.Toast
 import android.speech.RecognizerIntent
@@ -35,6 +38,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -74,8 +81,9 @@ import androidx.compose.ui.text.font.FontStyle
 import android.graphics.pdf.PdfDocument
 import android.graphics.Paint
 import android.graphics.Typeface
-import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
@@ -232,6 +240,11 @@ class MainActivity : ComponentActivity() {
                 MainAppScreen()
             }
         }
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) {
+                com.aaasolusi.gate.AaaSolusiGate.init(this)
+            }
+        }
     }
 }
 
@@ -240,6 +253,13 @@ fun MainAppScreen() {
     val viewModel: CashierViewModel = viewModel()
     val currentScreen by viewModel.currentScreen.collectAsStateWithLifecycle()
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isOfflineUnlocked by viewModel.isOfflineUnlocked.collectAsStateWithLifecycle()
+    val storeConfig by viewModel.storeConfig.collectAsStateWithLifecycle()
+    val allUsers by viewModel.allUsers.collectAsStateWithLifecycle()
+    val adminPhone = remember(allUsers) {
+        allUsers.find { it.isAdmin }?.phone ?: "085888098639"
+    }
     
     // Automatically verify license validity on launch and screen changes with Firebase
     LaunchedEffect(currentScreen) {
@@ -254,6 +274,15 @@ fun MainAppScreen() {
         viewModel.navigateBack()
     }
 
+    // Offline lock overlay when offline and not authorized by Admin
+    if (currentScreen != Screen.LOGIN && !isOnline && !isOfflineUnlocked) {
+        OfflineLockOverlay(
+            viewModel = viewModel,
+            storeName = storeConfig.storeName,
+            adminPhone = adminPhone
+        )
+    }
+
     if (showUpdateDialog) {
         AppUpdateDialog(
             viewModel = viewModel,
@@ -261,27 +290,101 @@ fun MainAppScreen() {
         )
     }
 
+    val showOpenDayDialog by viewModel.showOpenDayDialog.collectAsStateWithLifecycle()
+    val showCloseDayDialog by viewModel.showCloseDayDialog.collectAsStateWithLifecycle()
+    val showShiftReceiptDialog by viewModel.showShiftReceiptDialog.collectAsStateWithLifecycle()
+    val currentViewingShift by viewModel.currentViewingShift.collectAsStateWithLifecycle()
+
+    if (showOpenDayDialog) {
+        OpenDayDialog(
+            viewModel = viewModel,
+            onDismiss = { viewModel.showOpenDayDialog.value = false }
+        )
+    }
+
+    if (showCloseDayDialog) {
+        CloseDayDialog(
+            viewModel = viewModel,
+            onDismiss = { viewModel.showCloseDayDialog.value = false }
+        )
+    }
+
+    val viewingShift = currentViewingShift
+    if (showShiftReceiptDialog && viewingShift != null) {
+        ShiftReceiptDialog(
+            shift = viewingShift,
+            viewModel = viewModel,
+            onDismiss = { viewModel.showShiftReceiptDialog.value = false }
+        )
+    }
+
+    val loggedInUser by viewModel.loggedInUser.collectAsStateWithLifecycle()
+    val pendingIncomingCount by viewModel.pendingIncomingCount.collectAsStateWithLifecycle()
+    val isAdmin = loggedInUser?.isAdmin == true
+    val floatingNavItems = remember(isAdmin, pendingIncomingCount) {
+        buildPrimaryFloatingNavItems(
+            isAdmin = isAdmin,
+            pendingStockCount = pendingIncomingCount
+        )
+    }
+    val showFloatingNav = shouldShowFloatingNavBar(currentScreen)
+
     WavyBackground {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Color.Transparent
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
         ) {
-            when (currentScreen) {
-                Screen.LOGIN -> LoginScreen(viewModel)
-                Screen.ADMIN -> DashboardScreen(viewModel)
-                Screen.DASHBOARD -> DashboardScreen(viewModel)
-                Screen.PRODUK -> ProductManagementScreen(viewModel)
-                Screen.STOK -> StockManagementScreen(viewModel)
-                Screen.KATEGORI -> CategoryManagementScreen(viewModel)
-                Screen.PELANGGAN -> DashboardScreen(viewModel)
-                Screen.PENGELUARAN -> DashboardScreen(viewModel)
-                Screen.PROMO -> PromoManagementScreen(viewModel)
-                Screen.TRANSAKSI_BILLING -> BillingScreen(viewModel)
-                Screen.TRANSAKSI_HISTORY -> TransactionHistoryScreen(viewModel)
-                Screen.TRANSAKSI_SUCCESS -> TransactionSuccessScreen(viewModel)
-                Screen.LAPORAN -> LaporanScreen(viewModel)
-                Screen.BACKUP -> BackupScreen(viewModel)
-                Screen.PENGATURAN -> SettingsScreen(viewModel)
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color.Transparent
+            ) {
+                when (currentScreen) {
+                    Screen.LOGIN -> if (LicenseManager.ENABLE_LOGIN_INTERFACE) LoginScreen(viewModel) else DashboardScreen(viewModel)
+                    Screen.ADMIN -> DashboardScreen(viewModel)
+                    Screen.DASHBOARD -> DashboardScreen(viewModel)
+                    Screen.PRODUK -> ProductManagementScreen(viewModel)
+                    Screen.STOK -> com.example.ui.StockManagementScreen(viewModel)
+                    Screen.KATEGORI -> CategoryManagementScreen(viewModel)
+                    Screen.PELANGGAN -> DashboardScreen(viewModel)
+                    Screen.PENGELUARAN -> DashboardScreen(viewModel)
+                    Screen.PROMO -> PromoManagementScreen(viewModel)
+                    Screen.TRANSAKSI_BILLING -> BillingScreen(viewModel)
+                    Screen.TRANSAKSI_HISTORY -> TransactionHistoryScreen(viewModel)
+                    Screen.TRANSAKSI_SUCCESS -> TransactionSuccessScreen(viewModel)
+                    Screen.LAPORAN -> LaporanScreen(viewModel)
+                    Screen.BACKUP -> BackupScreen(viewModel)
+                    Screen.PENGATURAN -> SettingsScreen(viewModel)
+                    Screen.AUDIT_LOG -> com.example.ui.AuditLogScreen(viewModel)
+                }
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showFloatingNav,
+                enter = slideInVertically(
+                    initialOffsetY = { it / 2 },
+                    animationSpec = spring(
+                        dampingRatio = 0.8f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) + fadeIn(tween(180)),
+                exit = slideOutVertically(
+                    targetOffsetY = { it / 2 },
+                    animationSpec = tween(160)
+                ) + fadeOut(tween(140)),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                FloatingCapsuleNavBar(
+                    items = floatingNavItems,
+                    currentScreen = currentScreen,
+                    onSelect = { item ->
+                        if (item.screen == Screen.DASHBOARD) {
+                            viewModel.resetNavigationToDashboard()
+                        } else if (currentScreen != item.screen) {
+                            viewModel.navigateTo(item.screen)
+                        }
+                    }
+                )
             }
         }
     }
@@ -300,6 +403,7 @@ fun DashboardScreen(viewModel: CashierViewModel) {
     val products by viewModel.products.collectAsStateWithLifecycle()
     val loggedInUser by viewModel.loggedInUser.collectAsStateWithLifecycle()
     val connectedPrinterName by viewModel.connectedPrinterName.collectAsStateWithLifecycle()
+    val shiftState by viewModel.currentShiftState.collectAsStateWithLifecycle()
 
     var currentRealtimeClock by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
@@ -321,76 +425,46 @@ fun DashboardScreen(viewModel: CashierViewModel) {
 
     Scaffold(
         containerColor = Color.Transparent,
-        bottomBar = {
-            // HUGE BOTTOM TRANSAKSI BUTTON
-            Button(
-                onClick = {
-                    if (storeConfig.isShiftOpen) {
-                        viewModel.navigateTo(Screen.TRANSAKSI_BILLING)
-                    } else {
-                        Toast.makeText(context, "Buka kasir terlebih dahulu untuk melakukan transaksi!", Toast.LENGTH_SHORT).show()
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-                    .navigationBarsPadding()
-                    .height(56.dp)
-                    .testTag("transaksi_main_button"),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF007A7E),
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(20.dp),
-                elevation = ButtonDefaults.buttonElevation(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PointOfSale,
-                    contentDescription = "Billing",
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "TRANSAKSI",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 1.sp
-                )
-            }
-        },
-        contentWindowInsets = WindowInsets.safeDrawing
+        contentWindowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        )
     ) { innerPadding ->
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            val isLandscape = maxWidth > maxHeight
+        Box(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                val isLandscape = maxWidth > maxHeight
 
-            if (isLandscape) {
-                // Landscape split layout: Left side displays Fitur Utama prominently at top!
-                Row(
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState())
-                            .padding(top = 4.dp, bottom = 12.dp)
+                if (isLandscape) {
+                    // Landscape split layout: Left side displays Fitur Utama prominently at top!
+                    Row(
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        DashboardFiturUtamaSection(viewModel = viewModel, isLandscape = true)
-                    }
+                        Column(
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .padding(top = 4.dp)
+                                .padding(bottom = 160.dp)
+                                .navigationBarsPadding()
+                        ) {
+                            DashboardFiturUtamaSection(viewModel = viewModel, isLandscape = true)
+                        }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState())
-                            .padding(top = 4.dp, bottom = 12.dp)
-                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .padding(top = 4.dp)
+                                .padding(bottom = 160.dp)
+                                .navigationBarsPadding()
+                        ) {
                         DashboardUserHeader(loggedInUser = loggedInUser, viewModel = viewModel)
                         DashboardBluetoothBar(
                             connectedPrinterName = connectedPrinterName,
@@ -399,9 +473,13 @@ fun DashboardScreen(viewModel: CashierViewModel) {
                         DashboardShiftController(
                             currentRealtimeClock = currentRealtimeClock,
                             storeConfig = storeConfig,
-                            onToggleShift = { viewModel.toggleShift() }
+                            shiftState = shiftState,
+                            onOpenShift = { viewModel.requestOpenDay() },
+                            onCloseShift = { viewModel.requestCloseDay(isOverdue = shiftState == ShiftState.OVERDUE_NEED_CLOSE) }
                         )
                         DashboardTodayOmzet(todaySales = todaySales, todayTxCount = todayTxCount)
+                        DashboardIncomingStockAlert(viewModel = viewModel)
+                        DashboardStockOpnameQuickCard(viewModel = viewModel)
                         DashboardLowStockWarning(products = products)
                         DashboardStoreBranding(storeConfig = storeConfig)
                     }
@@ -422,23 +500,84 @@ fun DashboardScreen(viewModel: CashierViewModel) {
                     DashboardShiftController(
                         currentRealtimeClock = currentRealtimeClock,
                         storeConfig = storeConfig,
-                        onToggleShift = { viewModel.toggleShift() }
+                        shiftState = shiftState,
+                        onOpenShift = { viewModel.requestOpenDay() },
+                        onCloseShift = { viewModel.requestCloseDay(isOverdue = shiftState == ShiftState.OVERDUE_NEED_CLOSE) }
                     )
                     DashboardLowStockWarning(products = products)
                     DashboardTodayOmzet(todaySales = todaySales, todayTxCount = todayTxCount)
+                    DashboardIncomingStockAlert(viewModel = viewModel)
+                    DashboardStockOpnameQuickCard(viewModel = viewModel)
                     DashboardFiturUtamaSection(viewModel = viewModel, isLandscape = false)
-                    Spacer(modifier = Modifier.height(100.dp))
+                    Spacer(
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .height(164.dp)
+                    )
                 }
+            }
+        }
+
+            // Floating capsule TRANSAKSI action positioned smoothly above the floating nav bar
+            Button(
+                onClick = {
+                    when (shiftState) {
+                        ShiftState.OVERDUE_NEED_CLOSE -> {
+                            Toast.makeText(context, "⚠️ Kasir lupa tutup hari kemarin! Wajib lakukan Tutup Hari / Collection terlebih dahulu.", Toast.LENGTH_LONG).show()
+                            viewModel.requestCloseDay(isOverdue = true)
+                        }
+                        ShiftState.CLOSED_NEED_OPEN -> {
+                            Toast.makeText(context, "Buka kasir terlebih dahulu untuk melakukan transaksi!", Toast.LENGTH_SHORT).show()
+                            viewModel.requestOpenDay()
+                        }
+                        ShiftState.OPEN_TODAY -> {
+                            viewModel.navigateTo(Screen.TRANSAKSI_BILLING)
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 86.dp)
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .shadow(
+                        elevation = 10.dp,
+                        shape = CircleShape,
+                        ambientColor = Color(0xFF004D40).copy(alpha = 0.25f),
+                        spotColor = Color(0xFF007A7E).copy(alpha = 0.35f)
+                    )
+                    .testTag("transaksi_main_button"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF007A7E),
+                    contentColor = Color.White
+                ),
+                shape = CircleShape,
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PointOfSale,
+                    contentDescription = "Billing",
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "TRANSAKSI",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.sp
+                )
             }
         }
     }
 }
 
 @Composable
-fun DashboardUserHeader(loggedInUser: AppUser?, viewModel: CashierViewModel? = null) {
+fun DashboardUserHeader(loggedInUser: AppUser?, viewModel: CashierViewModel) {
     val context = LocalContext.current
-    val licenseInfoState = viewModel?.licenseInfo?.collectAsStateWithLifecycle()
-    val licenseInfo = licenseInfoState?.value ?: remember { LicenseManager.getLicenseStatusInfo(context) }
+    val licenseInfo by viewModel.licenseInfo.collectAsStateWithLifecycle()
     val remainingDays = licenseInfo.remainingDays
     val status = licenseInfo.status
 
@@ -457,21 +596,42 @@ fun DashboardUserHeader(loggedInUser: AppUser?, viewModel: CashierViewModel? = n
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            var clickCount by remember { mutableStateOf(0) }
+            var lastClickTime by remember { mutableStateOf(0L) }
+            var showAdminPinDialog by remember { mutableStateOf(false) }
+            var adminPinInput by remember { mutableStateOf("") }
+            var pinError by remember { mutableStateOf<String?>(null) }
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Logo profil samping kiri tulisan kasir1 - Klik 3x untuk membuka dialog PIN
                 Box(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFD2ECEC)),
+                        .background(if (loggedInUser?.isAdmin == true) Color(0xFFE0F2F1) else Color(0xFFE1F5FE))
+                        .clickable {
+                            val now = System.currentTimeMillis()
+                            if (now - lastClickTime < 1500L) {
+                                clickCount += 1
+                            } else {
+                                clickCount = 1
+                            }
+                            lastClickTime = now
+
+                            if (clickCount >= 3) {
+                                clickCount = 0
+                                showAdminPinDialog = true
+                            }
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Person,
+                        imageVector = if (loggedInUser?.isAdmin == true) Icons.Default.AdminPanelSettings else Icons.Default.Person,
                         contentDescription = "User profile",
-                        tint = Color(0xFF007A7E),
+                        tint = if (loggedInUser?.isAdmin == true) Color(0xFF004D40) else Color(0xFF0288D1),
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -481,99 +641,200 @@ fun DashboardUserHeader(loggedInUser: AppUser?, viewModel: CashierViewModel? = n
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = loggedInUser?.username ?: "Kasir Utama",
+                            text = loggedInUser?.username ?: if (loggedInUser?.isAdmin == true) "Admin Toko" else "Kasir 1",
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             color = Color(0xFF1D1B20)
                         )
 
-                        // Status Badge next to 'Kasir Utama': 'Active' or 'Near Expiry'
-                        when (status) {
-                            LicenseStatusType.NEAR_EXPIRY -> {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFFFFF3E0),
-                                    border = BorderStroke(1.dp, Color(0xFFFFB74D).copy(alpha = 0.8f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Warning,
-                                            contentDescription = "Status Lisensi: Near Expiry",
-                                            tint = Color(0xFFE65100),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Text(
-                                            text = if (remainingDays != null) "Near Expiry ($remainingDays hr)" else "Near Expiry",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFE65100)
-                                        )
-                                    }
-                                }
-                            }
-                            LicenseStatusType.ACTIVE -> {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFFE8F5E9),
-                                    border = BorderStroke(1.dp, Color(0xFF81C784).copy(alpha = 0.8f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.CheckCircle,
-                                            contentDescription = "Status Lisensi: Active",
-                                            tint = Color(0xFF2E7D32),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Text(
-                                            text = if (remainingDays != null && remainingDays < 365) "Active ($remainingDays hr)" else "Active",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF2E7D32)
-                                        )
-                                    }
-                                }
-                            }
-                            LicenseStatusType.EXPIRED -> {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFFFFEBEE),
-                                    border = BorderStroke(1.dp, Color(0xFFEF5350).copy(alpha = 0.8f))
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Error,
-                                            contentDescription = "Status Lisensi: Expired",
-                                            tint = Color(0xFFC62828),
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Text(
-                                            text = "Expired",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFC62828)
-                                        )
-                                    }
-                                }
+                        // Status Badge next to user name
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (loggedInUser?.isAdmin == true) Color(0xFF004D40) else Color(0xFF0288D1)
+                        ) {
+                            Text(
+                                text = if (loggedInUser?.isAdmin == true) "ADMIN" else "KASIR",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+
+                        // Network Status Pill
+                        val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (isOnline) Color(0xFFE8F5E9) else Color(0xFFFFF3E0),
+                            border = BorderStroke(0.6.dp, if (isOnline) Color(0xFF81C784) else Color(0xFFFFB74D))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isOnline) Color(0xFF2E7D32) else Color(0xFFE65100))
+                                )
+                                Text(
+                                    text = if (isOnline) "Online" else "Offline",
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isOnline) Color(0xFF2E7D32) else Color(0xFFE65100)
+                                )
                             }
                         }
                     }
                     Text(
-                        text = if (!licenseInfo.expiryDate.isNullOrBlank()) "Masa aktif s/d ${licenseInfo.expiryDate}" else "Database Lokal (Offline)",
-                        fontSize = 11.sp,
+                        text = if (loggedInUser?.isAdmin == true) "Akses Penuh: Monitoring & Verifikasi Stok" else "Akses Kasir: Transaksi, Cetak & Input Stok",
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color(0xFF007A7E)
+                        color = if (loggedInUser?.isAdmin == true) Color(0xFF004D40) else Color(0xFF0288D1)
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    val isSyncing by viewModel.isFirebaseSyncing.collectAsStateWithLifecycle()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = Color(0xFF007A7E)
+                        ) {
+                            Text(
+                                text = "Versi App v1.8",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (isSyncing) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = Color(0xFF007A7E)
+                                )
+                                Text(
+                                    text = "Sinkron...",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF007A7E)
+                                )
+                            }
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CloudDone,
+                                    contentDescription = null,
+                                    tint = Color(0xFF2E7D32),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "Ter-update (Cloud Real-time)",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF2E7D32)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showAdminPinDialog) {
+                AlertDialog(
+                    onDismissRequest = {
+                        showAdminPinDialog = false
+                        adminPinInput = ""
+                        pinError = null
+                    },
+                    title = { Text("Verifikasi Akses Admin", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Masukkan PIN Admin untuk beralih ke hak akses Administrator.", fontSize = 13.sp)
+                            OutlinedTextField(
+                                value = adminPinInput,
+                                onValueChange = { adminPinInput = it },
+                                label = { Text("PIN Admin") },
+                                placeholder = { Text("Masukkan 6 digit PIN Admin") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                singleLine = true,
+                                isError = pinError != null,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (pinError != null) {
+                                Text(pinError!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                viewModel.switchToAdmin(adminPinInput.trim()) { success, err ->
+                                    if (success) {
+                                        showAdminPinDialog = false
+                                        adminPinInput = ""
+                                        pinError = null
+                                        Toast.makeText(context, "Berhasil masuk sebagai Admin!", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        pinError = err ?: "PIN Admin salah!"
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
+                        ) {
+                            Text("Buka Akses")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            showAdminPinDialog = false
+                            adminPinInput = ""
+                            pinError = null
+                        }) {
+                            Text("Batal")
+                        }
+                    }
+                )
+            }
+
+            // Role Switch Button on Right (Hanya tampil saat Admin untuk ganti ke Kasir, Tersembunyi saat Kasir)
+            val isAdmin = loggedInUser?.isAdmin == true
+            if (isAdmin) {
+                OutlinedButton(
+                    onClick = {
+                        viewModel.switchToKasir()
+                        Toast.makeText(context, "Beralih ke Akun Kasir", Toast.LENGTH_SHORT).show()
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.height(30.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = Color(0xFF007A7E)
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SwapHoriz,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Ganti Kasir",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -686,14 +947,43 @@ fun DashboardStoreBranding(storeConfig: StoreConfig) {
 fun DashboardShiftController(
     currentRealtimeClock: String,
     storeConfig: StoreConfig,
-    onToggleShift: () -> Unit
+    shiftState: ShiftState = evaluateShiftState(storeConfig),
+    onOpenShift: () -> Unit,
+    onCloseShift: () -> Unit
 ) {
+    val cardColor = when (shiftState) {
+        ShiftState.OVERDUE_NEED_CLOSE -> Color(0xFFFFEBEE)
+        ShiftState.CLOSED_NEED_OPEN -> Color(0xFFFFF8E1)
+        ShiftState.OPEN_TODAY -> Color(0xFFEAF5F5)
+    }
+    val cardBorder = when (shiftState) {
+        ShiftState.OVERDUE_NEED_CLOSE -> BorderStroke(1.5.dp, Color(0xFFE53935))
+        ShiftState.CLOSED_NEED_OPEN -> BorderStroke(1.dp, Color(0xFFFFD54F))
+        ShiftState.OPEN_TODAY -> BorderStroke(1.dp, Color(0xFFB2DFDB))
+    }
+    val circleColor = when (shiftState) {
+        ShiftState.OVERDUE_NEED_CLOSE -> Color(0xFFFFCDD2)
+        ShiftState.CLOSED_NEED_OPEN -> Color(0xFFFFECB3)
+        ShiftState.OPEN_TODAY -> Color(0xFFD2ECEC)
+    }
+    val iconVector = when (shiftState) {
+        ShiftState.OVERDUE_NEED_CLOSE -> Icons.Default.Warning
+        ShiftState.CLOSED_NEED_OPEN -> Icons.Default.Schedule
+        ShiftState.OPEN_TODAY -> Icons.Default.CheckCircle
+    }
+    val iconTint = when (shiftState) {
+        ShiftState.OVERDUE_NEED_CLOSE -> Color(0xFFD32F2F)
+        ShiftState.CLOSED_NEED_OPEN -> Color(0xFFF57F17)
+        ShiftState.OPEN_TODAY -> Color(0xFF007A7E)
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp),
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF5F5)),
+        colors = CardDefaults.cardColors(containerColor = cardColor),
+        border = cardBorder,
         elevation = CardDefaults.cardElevation(0.dp)
     ) {
         Row(
@@ -709,51 +999,904 @@ fun DashboardShiftController(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFD2ECEC)),
+                        .background(circleColor),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Schedule,
-                        contentDescription = "Waktu Realtime",
-                        tint = Color(0xFF007A7E),
+                        imageVector = iconVector,
+                        contentDescription = "Status Shift",
+                        tint = iconTint,
                         modifier = Modifier.size(20.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
-                    Text(
-                        text = if (currentRealtimeClock.isNotEmpty()) currentRealtimeClock else "Memuat Waktu...",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        color = Color(0xFF1D1B20)
-                    )
-                    Text(
-                        text = "${storeConfig.ownerName} • ${if (storeConfig.isShiftOpen) "Shift Aktif" else "Shift Ditutup"}",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (storeConfig.isShiftOpen) Color(0xFF2E7D32) else Color.Red
-                    )
+                    when (shiftState) {
+                        ShiftState.OVERDUE_NEED_CLOSE -> {
+                            Text(
+                                text = "⚠️ LUPA TUTUP HARI!",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp,
+                                color = Color(0xFFC62828)
+                            )
+                            val shiftDateText = if (storeConfig.shiftStartDate.isNotBlank()) storeConfig.shiftStartDate else "kemarin"
+                            Text(
+                                text = "Shift $shiftDateText belum ditutup • Transaksi Dikunci",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFB71C1C)
+                            )
+                        }
+                        ShiftState.CLOSED_NEED_OPEN -> {
+                            Text(
+                                text = if (currentRealtimeClock.isNotEmpty()) currentRealtimeClock else "Kasir Tutup",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = Color(0xFF1D1B20)
+                            )
+                            Text(
+                                text = "Belum Buka Hari Ini • Wajib Buka Hari",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFFE65100)
+                            )
+                        }
+                        ShiftState.OPEN_TODAY -> {
+                            Text(
+                                text = if (currentRealtimeClock.isNotEmpty()) currentRealtimeClock else "Shift Aktif",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = Color(0xFF1D1B20)
+                            )
+                            val openedByText = storeConfig.shiftOpenedBy.ifBlank { storeConfig.ownerName }
+                            Text(
+                                text = "$openedByText • Modal: ${formatRupiah(storeConfig.shiftStartingCash)}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF2E7D32)
+                            )
+                        }
+                    }
                 }
             }
             Button(
-                onClick = onToggleShift,
+                onClick = {
+                    when (shiftState) {
+                        ShiftState.OVERDUE_NEED_CLOSE -> onCloseShift()
+                        ShiftState.CLOSED_NEED_OPEN -> onOpenShift()
+                        ShiftState.OPEN_TODAY -> onCloseShift()
+                    }
+                },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (storeConfig.isShiftOpen) Color(0xFFD2ECEC) else Color(0xFF007A7E),
-                    contentColor = if (storeConfig.isShiftOpen) Color(0xFF004D40) else Color.White
+                    containerColor = when (shiftState) {
+                        ShiftState.OVERDUE_NEED_CLOSE -> Color(0xFF007A7E)
+                        ShiftState.CLOSED_NEED_OPEN -> Color(0xFF007A7E)
+                        ShiftState.OPEN_TODAY -> Color(0xFFD2ECEC)
+                    },
+                    contentColor = when (shiftState) {
+                        ShiftState.OVERDUE_NEED_CLOSE -> Color.White
+                        ShiftState.CLOSED_NEED_OPEN -> Color.White
+                        ShiftState.OPEN_TODAY -> Color(0xFF004D40)
+                    }
                 ),
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 modifier = Modifier.height(34.dp)
             ) {
                 Text(
-                    text = if (storeConfig.isShiftOpen) "Tutup Kasir" else "Buka Kasir",
+                    text = when (shiftState) {
+                        ShiftState.OVERDUE_NEED_CLOSE -> "Tutup Hari Sekarang"
+                        ShiftState.CLOSED_NEED_OPEN -> "Buka Hari"
+                        ShiftState.OPEN_TODAY -> "Tutup Hari"
+                    },
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
         }
+    }
+}
+
+@Composable
+fun OpenDayDialog(
+    viewModel: CashierViewModel,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val storeConfig by viewModel.storeConfig.collectAsStateWithLifecycle()
+    val loggedInUser by viewModel.loggedInUser.collectAsStateWithLifecycle()
+
+    var startingCashText by remember { mutableStateOf("100000") }
+    var openedByName by remember {
+        mutableStateOf(loggedInUser?.username?.ifBlank { null } ?: storeConfig.ownerName.ifBlank { "Kasir 1" })
+    }
+    var notes by remember { mutableStateOf("") }
+    val todayFormatted = remember {
+        SimpleDateFormat("EEEE, dd MMMM yyyy", Locale("id", "ID")).format(Date())
+    }
+
+    val quickAmounts = listOf(0.0, 50000.0, 100000.0, 200000.0, 500000.0)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE0F2F1)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Storefront,
+                        contentDescription = null,
+                        tint = Color(0xFF007A7E),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text("Buka Hari (Open Shift)", fontWeight = FontWeight.Black, fontSize = 18.sp)
+                    Text(todayFormatted, fontSize = 12.sp, color = Color.Gray)
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF0FDF4)),
+                    border = BorderStroke(1.dp, Color(0xFF86EFAC)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFF16A34A), modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Setiap hari wajib Buka Hari untuk memulai sesi transaksi baru dan mencatat modal awal kas.",
+                            fontSize = 11.sp,
+                            color = Color(0xFF166534)
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = openedByName,
+                    onValueChange = { openedByName = it },
+                    label = { Text("Nama Petugas Kasir") },
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = Color(0xFF007A7E)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                OutlinedTextField(
+                    value = startingCashText,
+                    onValueChange = { input ->
+                        val clean = input.filter { it.isDigit() }
+                        startingCashText = clean
+                    },
+                    label = { Text("Modal Kas Awal di Laci (Wajib)") },
+                    prefix = { Text("Rp ", fontWeight = FontWeight.Bold) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    leadingIcon = { Icon(Icons.Default.Payments, contentDescription = null, tint = Color(0xFF007A7E)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Text("Pilihan Cepat Modal Kas:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.Gray)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    quickAmounts.forEach { amt ->
+                        val isSelected = (startingCashText.toDoubleOrNull() ?: -1.0) == amt
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { startingCashText = amt.toLong().toString() },
+                            label = { Text(if (amt == 0.0) "Rp 0" else formatRupiah(amt)) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Catatan Buka Kasir (Opsional)") },
+                    placeholder = { Text("Misal: Pecahan uang kembalian Rp 5rb & Rp 2rb") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val cash = startingCashText.toDoubleOrNull() ?: 0.0
+                    viewModel.openDay(
+                        startingCash = cash,
+                        openedBy = openedByName.trim(),
+                        notes = notes.trim(),
+                        context = context
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E), contentColor = Color.White),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Buka Hari & Siap Transaksi", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(12.dp)) {
+                Text("Batal")
+            }
+        },
+        shape = RoundedCornerShape(20.dp)
+    )
+}
+
+@Composable
+fun CloseDayDialog(
+    viewModel: CashierViewModel,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val storeConfig by viewModel.storeConfig.collectAsStateWithLifecycle()
+    val isOverdue by viewModel.isOverdueClosePrompt.collectAsStateWithLifecycle()
+    val shiftSummary by viewModel.currentShiftSummary.collectAsStateWithLifecycle()
+    val loggedInUser by viewModel.loggedInUser.collectAsStateWithLifecycle()
+
+    val summary = shiftSummary ?: remember(storeConfig) {
+        ShiftSummaryData(
+            shiftDate = storeConfig.shiftStartDate,
+            openTime = storeConfig.shiftStartTime,
+            openedBy = storeConfig.shiftOpenedBy,
+            startingCash = storeConfig.shiftStartingCash
+        )
+    }
+
+    var actualCashText by remember(summary.expectedCash) {
+        mutableStateOf(summary.expectedCash.toLong().toString())
+    }
+    var closedByName by remember {
+        mutableStateOf(loggedInUser?.username?.ifBlank { null } ?: storeConfig.ownerName.ifBlank { "Kasir 1" })
+    }
+    var notes by remember { mutableStateOf("") }
+
+    val actualCash = actualCashText.toDoubleOrNull() ?: 0.0
+    val cashDifference = actualCash - summary.expectedCash
+
+    val sdfDisplay = remember { SimpleDateFormat("EEEE, dd MMM yyyy HH:mm", Locale("id", "ID")) }
+    val openTimeFormatted = remember(summary.openTime) {
+        if (summary.openTime > 0L) sdfDisplay.format(Date(summary.openTime)) else "-"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (isOverdue) Color(0xFFFFCDD2) else Color(0xFFD2ECEC)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isOverdue) Icons.Default.Warning else Icons.Default.PointOfSale,
+                        contentDescription = null,
+                        tint = if (isOverdue) Color(0xFFD32F2F) else Color(0xFF007A7E),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = if (isOverdue) "⚠️ Tutup Hari Kemarin (Collection)" else "Tutup Hari & Settlement",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 17.sp,
+                        color = if (isOverdue) Color(0xFFC62828) else Color(0xFF1D1B20)
+                    )
+                    Text("Rekonsiliasi transaksi tanggal buka hari", fontSize = 11.sp, color = Color.Gray)
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isOverdue) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE)),
+                        border = BorderStroke(1.5.dp, Color(0xFFE53935)),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                "⛔ KASIR LUPA TUTUP HARI!",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp,
+                                color = Color(0xFFC62828)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                "Shift dibuka pada $openTimeFormatted dan belum ditutup. Sesuai SOP toko, kasir wajib melakukan Tutup Hari / Collection dan mencetak struk transaksi tanggal tersebut sebelum dapat bertransaksi hari ini.",
+                                fontSize = 11.sp,
+                                color = Color(0xFFB71C1C)
+                            )
+                        }
+                    }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF8F9FA)),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color(0xFFE0E0E0))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Waktu Buka Hari:", fontSize = 11.sp, color = Color.Gray)
+                            Text(openTimeFormatted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Petugas Buka:", fontSize = 11.sp, color = Color.Gray)
+                            Text(summary.openedBy.ifBlank { "Kasir" }, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Divider(modifier = Modifier.padding(vertical = 2.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Total Transaksi:", fontSize = 12.sp)
+                            Text("${summary.totalTransactions} Tx (${summary.totalItemsSold} Barang)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Total Omzet Penjualan:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(formatRupiah(summary.totalSales), fontSize = 13.sp, fontWeight = FontWeight.Black, color = Color(0xFF007A7E))
+                        }
+                        Divider(modifier = Modifier.padding(vertical = 2.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("• Penjualan Tunai (Cash):", fontSize = 11.sp, color = Color.DarkGray)
+                            Text(formatRupiah(summary.cashSales), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("• Pembayaran QRIS:", fontSize = 11.sp, color = Color.DarkGray)
+                            Text(formatRupiah(summary.qrisSales), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("• Transfer Bank:", fontSize = 11.sp, color = Color.DarkGray)
+                            Text(formatRupiah(summary.transferSales), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (summary.debtSales > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("• Piutang / Bon:", fontSize = 11.sp, color = Color.DarkGray)
+                                Text(formatRupiah(summary.debtSales), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (summary.totalExpenses > 0.0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("• Total Pengeluaran Kas:", fontSize = 11.sp, color = Color(0xFFC62828))
+                                Text("-${formatRupiah(summary.totalExpenses)}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFC62828))
+                            }
+                        }
+                        if (summary.soldProducts.isNotEmpty()) {
+                            Divider(modifier = Modifier.padding(vertical = 4.dp))
+                            Text(
+                                "Detail Produk Terjual (${summary.soldProducts.size} item):",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF007A7E)
+                            )
+                            summary.soldProducts.forEach { prod ->
+                                val nameWithVariant = if (prod.variantName.isNotBlank()) {
+                                    "${prod.productName} (${prod.variantName})"
+                                } else {
+                                    prod.productName
+                                }
+                                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(nameWithVariant, fontSize = 11.sp, color = Color.DarkGray, modifier = Modifier.weight(1f))
+                                        Text(formatRupiah(prod.totalAmount), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Text("  ${prod.quantity} x ${formatRupiah(prod.price)}", fontSize = 10.sp, color = Color.Gray)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE0F2F1)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Modal Kas Awal:", fontSize = 11.sp, color = Color(0xFF004D40))
+                            Text(formatRupiah(summary.startingCash), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Kas Fisik Seharusnya:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF004D40))
+                            Text(
+                                formatRupiah(summary.expectedCash),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFF004D40)
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = closedByName,
+                    onValueChange = { closedByName = it },
+                    label = { Text("Petugas Kasir Tutup") },
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = Color(0xFF007A7E)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                OutlinedTextField(
+                    value = actualCashText,
+                    onValueChange = { input ->
+                        actualCashText = input.filter { it.isDigit() }
+                    },
+                    label = { Text("Uang Fisik Aktual di Laci (Dihitung)") },
+                    prefix = { Text("Rp ", fontWeight = FontWeight.Bold) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    leadingIcon = { Icon(Icons.Default.AttachMoney, contentDescription = null, tint = Color(0xFF007A7E)) },
+                    trailingIcon = {
+                        TextButton(onClick = { actualCashText = summary.expectedCash.toLong().toString() }) {
+                            Text("Samakan", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                val diffCardColor = when {
+                    cashDifference == 0.0 -> Color(0xFFE8F5E9)
+                    cashDifference > 0.0 -> Color(0xFFE3F2FD)
+                    else -> Color(0xFFFFEBEE)
+                }
+                val diffTextColor = when {
+                    cashDifference == 0.0 -> Color(0xFF2E7D32)
+                    cashDifference > 0.0 -> Color(0xFF1565C0)
+                    else -> Color(0xFFC62828)
+                }
+                val diffIcon = when {
+                    cashDifference == 0.0 -> Icons.Default.CheckCircle
+                    cashDifference > 0.0 -> Icons.Default.AddCircle
+                    else -> Icons.Default.Error
+                }
+                val diffText = when {
+                    cashDifference == 0.0 -> "✅ Uang Kas Pas (Sesuai Rp 0)"
+                    cashDifference > 0.0 -> "ℹ️ Uang Kas Lebih (+${formatRupiah(cashDifference)})"
+                    else -> "⚠️ Uang Kas Kurang (-${formatRupiah(-cashDifference)})"
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = diffCardColor),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(diffIcon, contentDescription = null, tint = diffTextColor, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = diffText, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = diffTextColor)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Catatan Penutupan / Collection") },
+                    placeholder = { Text("Misal: Uang fisik disetor Rp 500rb, sisa untuk modal besok") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    viewModel.closeDay(
+                        actualCash = actualCash,
+                        closedBy = closedByName.trim(),
+                        notes = notes.trim(),
+                        context = context
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF007A7E),
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Tutup Hari & Keluar Struk", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(12.dp)) {
+                Text("Tutup")
+            }
+        },
+        shape = RoundedCornerShape(20.dp)
+    )
+}
+
+@Composable
+fun ShiftReceiptDialog(
+    shift: DailyShift,
+    viewModel: CashierViewModel,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val storeConfig by viewModel.storeConfig.collectAsStateWithLifecycle()
+    val sdfDate = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()) }
+
+    var soldItems by remember(shift.id, shift.openTime) {
+        mutableStateOf<List<ShiftSoldProductItem>>(emptyList())
+    }
+    var isLoadingItems by remember(shift.id, shift.openTime) {
+        mutableStateOf(true)
+    }
+
+    LaunchedEffect(shift.id, shift.openTime) {
+        isLoadingItems = true
+        soldItems = viewModel.getSoldItemsForShift(shift)
+        isLoadingItems = false
+    }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 16.dp),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(8.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFAFAFA)),
+                    border = BorderStroke(1.dp, Color(0xFFE0E0E0)),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = storeConfig.storeName.ifBlank { "WARKOPEDIA" }.uppercase(),
+                            fontWeight = FontWeight.Black,
+                            fontSize = 17.sp,
+                            color = Color(0xFF1D1B20)
+                        )
+                        if (storeConfig.storeAddress.isNotBlank()) {
+                            Text(
+                                text = storeConfig.storeAddress,
+                                fontSize = 11.sp,
+                                color = Color.Gray
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "================================",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = Color.LightGray
+                        )
+                        Text(
+                            text = "STRUK TUTUP HARI / SETTLEMENT",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color(0xFF007A7E)
+                        )
+                        Text(
+                            text = "REKAP TRANSAKSI HARIAN",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            color = Color.DarkGray
+                        )
+                        Text(
+                            text = "================================",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = Color.LightGray
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        ShiftReceiptLine(label = "Tgl Buka Hari", value = sdfDate.format(Date(shift.openTime)))
+                        ShiftReceiptLine(label = "Tgl Tutup Hari", value = sdfDate.format(Date(shift.closeTime ?: System.currentTimeMillis())))
+                        ShiftReceiptLine(label = "Kasir Buka", value = shift.openedBy)
+                        if (!shift.closedBy.isNullOrBlank()) {
+                            ShiftReceiptLine(label = "Kasir Tutup", value = shift.closedBy)
+                        }
+
+                        Text(
+                            text = "--------------------------------",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = Color.LightGray
+                        )
+
+                        ShiftReceiptLine(label = "Total Transaksi", value = "${shift.totalTransactions} Tx")
+                        ShiftReceiptLine(label = "Total Qty Barang", value = "${shift.totalItemsSold} Pcs")
+                        ShiftReceiptLine(label = "TOTAL OMZET", value = formatRupiah(shift.totalSales), isBold = true)
+
+                        Text(
+                            text = "--------------------------------",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = Color.LightGray
+                        )
+
+                        ShiftReceiptLine(label = "Tunai (Cash)", value = formatRupiah(shift.cashSales))
+                        ShiftReceiptLine(label = "QRIS", value = formatRupiah(shift.qrisSales))
+                        ShiftReceiptLine(label = "Transfer Bank", value = formatRupiah(shift.transferSales))
+                        if (shift.debtSales > 0.0) {
+                            ShiftReceiptLine(label = "Piutang / Bon", value = formatRupiah(shift.debtSales))
+                        }
+
+                        Text(
+                            text = "--------------------------------",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = Color.LightGray
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "DETAIL PRODUK TERJUAL",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color(0xFF007A7E)
+                            )
+                            if (!isLoadingItems && soldItems.isNotEmpty()) {
+                                Text(
+                                    text = "${soldItems.size} Jenis",
+                                    fontSize = 10.sp,
+                                    color = Color.Gray
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        if (isLoadingItems) {
+                            Text(
+                                text = "Memuat rincian produk...",
+                                fontSize = 11.sp,
+                                color = Color.Gray,
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                            )
+                        } else if (soldItems.isEmpty()) {
+                            Text(
+                                text = "(Tidak ada produk terjual)",
+                                fontSize = 11.sp,
+                                color = Color.Gray,
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                            )
+                        } else {
+                            soldItems.forEach { item ->
+                                val nameWithVariant = if (item.variantName.isNotBlank()) {
+                                    "${item.productName} (${item.variantName})"
+                                } else {
+                                    item.productName
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = nameWithVariant,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFF1D1B20)
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "  ${item.quantity} x ${formatRupiah(item.price)}",
+                                            fontSize = 10.sp,
+                                            color = Color.Gray
+                                        )
+                                        Text(
+                                            text = formatRupiah(item.totalAmount),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF1D1B20)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "--------------------------------",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = Color.LightGray
+                        )
+
+                        ShiftReceiptLine(label = "Modal Kas Awal", value = formatRupiah(shift.startingCash))
+                        ShiftReceiptLine(label = "(+) Penjualan Tunai", value = formatRupiah(shift.cashSales))
+                        if (shift.totalExpenses > 0.0) {
+                            ShiftReceiptLine(label = "(-) Pengeluaran Kas", value = "-${formatRupiah(shift.totalExpenses)}")
+                        }
+                        ShiftReceiptLine(label = "Kas Seharusnya", value = formatRupiah(shift.expectedCash))
+                        ShiftReceiptLine(label = "Kas Fisik Aktual", value = formatRupiah(shift.actualCash), isBold = true)
+
+                        val diffLabel = when {
+                            shift.cashDifference == 0.0 -> "PAS (Rp 0)"
+                            shift.cashDifference > 0.0 -> "LEBIH (+${formatRupiah(shift.cashDifference)})"
+                            else -> "KURANG (-${formatRupiah(-shift.cashDifference)})"
+                        }
+                        ShiftReceiptLine(label = "Selisih Kas", value = diffLabel, isBold = true)
+
+                        if (shift.notes.isNotBlank()) {
+                            Text(
+                                text = "--------------------------------",
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = Color.LightGray
+                            )
+                            ShiftReceiptLine(label = "Catatan", value = shift.notes)
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "================================",
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = Color.LightGray
+                        )
+                        Text(
+                            text = "STATUS: SUDAH TUTUP HARI",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = Color(0xFF2E7D32)
+                        )
+                        Text(
+                            text = "Dicetak: ${SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()).format(Date())}",
+                            fontSize = 10.sp,
+                            color = Color.Gray
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Button(
+                    onClick = {
+                        viewModel.printShiftCloseReceipt(shift, context)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E), contentColor = Color.White),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Cetak Struk Thermal Bluetooth", fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        val shareText = buildString {
+                            appendLine("=== STRUK TUTUP HARI / SETTLEMENT ===")
+                            appendLine(storeConfig.storeName)
+                            appendLine(storeConfig.storeAddress)
+                            appendLine("Tgl Buka: ${sdfDate.format(Date(shift.openTime))}")
+                            appendLine("Tgl Tutup: ${sdfDate.format(Date(shift.closeTime ?: System.currentTimeMillis()))}")
+                            appendLine("Kasir: ${shift.openedBy} / ${shift.closedBy ?: '-'}")
+                            appendLine("--------------------------------")
+                            appendLine("Total Transaksi: ${shift.totalTransactions} Tx")
+                            appendLine("Total Qty Barang: ${shift.totalItemsSold} Pcs")
+                            appendLine("Total Omzet: ${formatRupiah(shift.totalSales)}")
+                            appendLine("Tunai: ${formatRupiah(shift.cashSales)}")
+                            appendLine("QRIS: ${formatRupiah(shift.qrisSales)}")
+                            appendLine("Transfer: ${formatRupiah(shift.transferSales)}")
+                            appendLine("--------------------------------")
+                            appendLine("Modal Awal: ${formatRupiah(shift.startingCash)}")
+                            appendLine("Kas Seharusnya: ${formatRupiah(shift.expectedCash)}")
+                            appendLine("Kas Fisik: ${formatRupiah(shift.actualCash)}")
+                            val diffStr = if (shift.cashDifference == 0.0) "PAS" else if (shift.cashDifference > 0) "+${formatRupiah(shift.cashDifference)}" else "-${formatRupiah(-shift.cashDifference)}"
+                            appendLine("Selisih: $diffStr")
+                            if (shift.notes.isNotBlank()) appendLine("Catatan: ${shift.notes}")
+                            appendLine("=== SUDAH TUTUP HARI ===")
+                        }
+                        val sendIntent = android.content.Intent().apply {
+                            action = android.content.Intent.ACTION_SEND
+                            putExtra(android.content.Intent.EXTRA_TEXT, shareText)
+                            type = "text/plain"
+                        }
+                        context.startActivity(android.content.Intent.createChooser(sendIntent, "Bagikan Struk Tutup Hari"))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Bagikan Struk (WhatsApp / Teks)")
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Tutup", fontWeight = FontWeight.Bold, color = Color.Gray)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ShiftReceiptLine(label: String, value: String, isBold: Boolean = false) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 1.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            color = if (isBold) Color.Black else Color.DarkGray,
+            fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal
+        )
+        Text(
+            text = value,
+            fontSize = 11.sp,
+            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+            color = if (isBold) Color(0xFF007A7E) else Color.Black,
+            fontWeight = if (isBold) FontWeight.Black else FontWeight.Medium
+        )
     }
 }
 
@@ -949,9 +2092,149 @@ fun DashboardTodayOmzet(todaySales: Double, todayTxCount: Int) {
 }
 
 @Composable
+fun DashboardIncomingStockAlert(viewModel: CashierViewModel) {
+    val loggedInUser by viewModel.loggedInUser.collectAsStateWithLifecycle()
+    val pendingIncomingCount by viewModel.pendingIncomingCount.collectAsStateWithLifecycle()
+
+    if (loggedInUser?.isAdmin == true && pendingIncomingCount > 0) {
+        Card(
+            onClick = { viewModel.navigateTo(Screen.STOK) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.5.dp, Color(0xFFFFA000))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFFECB3)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsActive,
+                            contentDescription = null,
+                            tint = Color(0xFFE65100),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Verifikasi Stok Barang Masuk!",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color(0xFFBF360C)
+                        )
+                        Text(
+                            text = "Ada $pendingIncomingCount pengajuan stok baru dari Kasir menunggu persetujuan Anda.",
+                            fontSize = 11.sp,
+                            color = Color(0xFF5D4037)
+                        )
+                    }
+                }
+                Button(
+                    onClick = { viewModel.navigateTo(Screen.STOK) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Text("Verifikasi", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DashboardStockOpnameQuickCard(viewModel: CashierViewModel) {
+    val loggedInUser by viewModel.loggedInUser.collectAsStateWithLifecycle()
+    if (loggedInUser?.isAdmin == true) {
+        Card(
+            onClick = { viewModel.navigateTo(Screen.STOK) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFE0F2F1)),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color(0xFF007A7E).copy(alpha = 0.4f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF007A7E)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FactCheck,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Rekomendasi Stok Opname",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color(0xFF004D40)
+                        )
+                        Text(
+                            text = "Audit fisik cerdas: pantau barang fast-moving, stok kritis & nilai aset.",
+                            fontSize = 11.sp,
+                            color = Color(0xFF004D40).copy(alpha = 0.8f)
+                        )
+                    }
+                }
+                Button(
+                    onClick = { viewModel.navigateTo(Screen.STOK) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Text("Opname", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun DashboardFiturUtamaSection(viewModel: CashierViewModel, isLandscape: Boolean) {
+    val loggedInUser by viewModel.loggedInUser.collectAsStateWithLifecycle()
+    val pendingIncomingCount by viewModel.pendingIncomingCount.collectAsStateWithLifecycle()
+    val isAdmin = loggedInUser?.isAdmin == true
+
     Text(
-        text = "FITUR UTAMA",
+        text = if (isAdmin) "FITUR UTAMA (ADMINISTRATOR)" else "FITUR UTAMA (KASIR)",
         fontSize = 11.sp,
         fontWeight = FontWeight.Black,
         color = Color(0xFF004D40),
@@ -959,15 +2242,25 @@ fun DashboardFiturUtamaSection(viewModel: CashierViewModel, isLandscape: Boolean
         modifier = Modifier.padding(start = 16.dp, top = if (isLandscape) 4.dp else 12.dp, bottom = 8.dp)
     )
 
-    val featureList = listOf(
-        FeatureItem("Produk", Icons.Default.ShoppingBag, Screen.PRODUK, Color(0xFFE65100), Color(0xFFFFECE5)),
-        FeatureItem("Stok", Icons.Default.Inventory2, Screen.STOK, Color(0xFF00838F), Color(0xFFE0F7FA)),
-        FeatureItem("Kategori", Icons.Default.Label, Screen.KATEGORI, Color(0xFF2E7D32), Color(0xFFE8F5E9)),
-        FeatureItem("Promo", Icons.Default.LocalOffer, Screen.PROMO, Color(0xFFD81B60), Color(0xFFFCE4EC)),
-        FeatureItem("Laporan", Icons.Default.Assessment, Screen.LAPORAN, Color(0xFFF57F17), Color(0xFFFFFDE7)),
-        FeatureItem("Riwayat Tx", Icons.Default.ReceiptLong, Screen.TRANSAKSI_HISTORY, Color(0xFF283593), Color(0xFFE8EAF6)),
-        FeatureItem("Pengaturan", Icons.Default.Settings, Screen.PENGATURAN, Color(0xFF4A148C), Color(0xFFF3E5F5))
-    )
+    val featureList = if (isAdmin) {
+        listOf(
+            FeatureItem("Stok & Opname", Icons.Default.FactCheck, Screen.STOK, Color(0xFF007A7E), Color(0xFFE0F2F1)),
+            FeatureItem("Log Aktivitas", Icons.Default.HistoryEdu, Screen.AUDIT_LOG, Color(0xFF007A7E), Color(0xFFE0F2F1)),
+            FeatureItem("Produk", Icons.Default.ShoppingBag, Screen.PRODUK, Color(0xFF007A7E), Color(0xFFE0F2F1)),
+            FeatureItem("Laporan", Icons.Default.Assessment, Screen.LAPORAN, Color(0xFF007A7E), Color(0xFFE0F2F1)),
+            FeatureItem("Riwayat Tx", Icons.Default.ReceiptLong, Screen.TRANSAKSI_HISTORY, Color(0xFF007A7E), Color(0xFFE0F2F1)),
+            FeatureItem("Kategori", Icons.Default.Label, Screen.KATEGORI, Color(0xFF007A7E), Color(0xFFE0F2F1)),
+            FeatureItem("Promo", Icons.Default.LocalOffer, Screen.PROMO, Color(0xFF007A7E), Color(0xFFE0F2F1)),
+            FeatureItem("Pengaturan", Icons.Default.Settings, Screen.PENGATURAN, Color(0xFF007A7E), Color(0xFFE0F2F1))
+        )
+    } else {
+        listOf(
+            FeatureItem("Kelola & Edit Stok", Icons.Default.Inventory, Screen.STOK, Color(0xFF007A7E), Color(0xFFE0F2F1)),
+            FeatureItem("Riwayat & Cetak", Icons.Default.ReceiptLong, Screen.TRANSAKSI_HISTORY, Color(0xFF007A7E), Color(0xFFE0F2F1)),
+            FeatureItem("Cetak Laporan", Icons.Default.Print, Screen.LAPORAN, Color(0xFF007A7E), Color(0xFFE0F2F1)),
+            FeatureItem("Katalog Produk", Icons.Default.ShoppingBag, Screen.PRODUK, Color(0xFF007A7E), Color(0xFFE0F2F1))
+        )
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -992,11 +2285,16 @@ fun DashboardFiturUtamaSection(viewModel: CashierViewModel, isLandscape: Boolean
                 ) {
                     rowItems.forEach { item ->
                         val itemStats = when (item.title) {
-                            "Produk" -> "Kelola Katalog"
+                            "Stok & Verifikasi" -> if (pendingIncomingCount > 0) "$pendingIncomingCount Perlu Verifikasi!" else "Monitoring & Verifikasi"
+                            "Input Stok Baru" -> "Penerimaan Barang"
+                            "Riwayat & Cetak" -> "Cetak Ulang Nota"
+                            "Cetak Laporan" -> "Laporan Penjualan"
+                            "Katalog Produk" -> "Lihat Daftar (View)"
+                            "Produk" -> "Kelola Katalog & Harga"
                             "Stok" -> "Cek Stok Rendah"
                             "Kategori" -> "Atur Kelompok"
                             "Promo" -> "Diskon 10% - 50%"
-                            "Laporan" -> "PDF Grafis"
+                            "Laporan" -> "PDF Grafis & Laba"
                             "Riwayat Tx" -> "Arsip Jurnal"
                             "Pengaturan" -> "Toko & Settings"
                             else -> ""
@@ -1036,16 +2334,35 @@ fun DashboardFiturUtamaSection(viewModel: CashierViewModel, isLandscape: Boolean
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column {
-                                    Text(
-                                        text = item.title,
-                                        fontSize = if (isLandscape) 12.sp else 13.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = Color(0xFF111D1D)
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = item.title,
+                                            fontSize = if (isLandscape) 12.sp else 13.sp,
+                                            fontWeight = FontWeight.Black,
+                                            color = Color(0xFF111D1D)
+                                        )
+                                        if (item.title == "Stok & Verifikasi" && pendingIncomingCount > 0) {
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color(0xFFE65100),
+                                                modifier = Modifier.size(16.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = pendingIncomingCount.toString(),
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color.White
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     Text(
                                         text = itemStats,
                                         fontSize = if (isLandscape) 9.sp else 10.sp,
-                                        color = Color(0xFF007A7E),
+                                        color = if (item.title == "Stok & Verifikasi" && pendingIncomingCount > 0) Color(0xFFE65100) else Color(0xFF007A7E),
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
@@ -1129,44 +2446,102 @@ data class FeatureItem(
 // ----------------------------------------------------
 @Composable
 fun ProductManagementScreen(viewModel: CashierViewModel) {
+    val loggedInUser by viewModel.loggedInUser.collectAsStateWithLifecycle()
+    val isAdmin = loggedInUser?.isAdmin == true
+
     val products by viewModel.products.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
+    val allVariants by viewModel.allVariants.collectAsStateWithLifecycle()
+    val allToppings by viewModel.allToppings.collectAsStateWithLifecycle()
+    val productSalesStats by viewModel.productSalesStats.collectAsStateWithLifecycle()
     
     var showAddDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategoryId by remember { mutableStateOf<Int?>(null) }
+    var selectedProductForVariants by remember { mutableStateOf<Product?>(null) }
+    var showToppingManagerDialog by remember { mutableStateOf(false) }
+
+    var showAdminPinDialog by remember { mutableStateOf(false) }
+    var adminPinInput by remember { mutableStateOf("") }
+    var pinError by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+
+    if (showAdminPinDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showAdminPinDialog = false
+                adminPinInput = ""
+                pinError = null
+            },
+            title = { Text("Akses Khusus Admin", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Pengubahan produk dan harga hanya dapat dilakukan oleh Admin. Masukkan PIN Admin untuk melanjutkan.", fontSize = 13.sp)
+                    OutlinedTextField(
+                        value = adminPinInput,
+                        onValueChange = { adminPinInput = it },
+                        label = { Text("PIN Admin") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        isError = pinError != null,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (pinError != null) {
+                        Text(pinError!!, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.switchToAdmin(adminPinInput.trim()) { success, err ->
+                            if (success) {
+                                showAdminPinDialog = false
+                                adminPinInput = ""
+                                pinError = null
+                                showAddDialog = true
+                                Toast.makeText(context, "Akses Admin Aktif", Toast.LENGTH_SHORT).show()
+                            } else {
+                                pinError = err ?: "PIN Admin salah!"
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
+                ) {
+                    Text("Buka Akses")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showAdminPinDialog = false
+                    adminPinInput = ""
+                    pinError = null
+                }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            val context = LocalContext.current
             OptTopBar(
                 title = "Kelola Produk",
-                onBack = { viewModel.navigateBack() },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            viewModel.seedWarkopediaMenu(force = true)
-                            Toast.makeText(context, "Menu Warkopedia berhasil dimuat!", Toast.LENGTH_SHORT).show()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.RestaurantMenu,
-                            contentDescription = "Muat Menu Warkopedia",
-                            tint = Color.White
-                        )
-                    }
-                }
+                onBack = { viewModel.navigateBack() }
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddDialog = true },
-                containerColor = Color(0xFF00796B),
-                contentColor = Color.White,
-                shape = CircleShape
-            ) {
-                Icon(imageVector = Icons.Default.Add, contentDescription = "Tambah")
+            if (isAdmin) {
+                FloatingActionButton(
+                    onClick = { showAddDialog = true },
+                    containerColor = Color(0xFF007A7E),
+                    contentColor = Color.White,
+                    shape = CircleShape
+                ) {
+                    Icon(imageVector = Icons.Default.Add, contentDescription = "Tambah")
+                }
             }
         },
         contentWindowInsets = WindowInsets.safeDrawing
@@ -1189,25 +2564,91 @@ fun ProductManagementScreen(viewModel: CashierViewModel) {
                 shape = RoundedCornerShape(12.dp)
             )
 
-            // Category filter chips row
+            // Category Filter Dropdown & Kelola Topping Action
+            var categoryDropdownExpanded by remember { mutableStateOf(false) }
+            val currentCatName = if (selectedCategoryId == null) "Semua Kategori" else categories.find { it.id == selectedCategoryId }?.name ?: "Kategori"
+
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                FilterChip(
-                    selected = selectedCategoryId == null,
-                    onClick = { selectedCategoryId = null },
-                    label = { Text("Semua") }
-                )
-                categories.forEach { cat ->
-                    FilterChip(
-                        selected = selectedCategoryId == cat.id,
-                        onClick = { selectedCategoryId = cat.id },
-                        label = { Text(cat.name) }
-                    )
+                Box(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { categoryDropdownExpanded = true },
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color(0xFFEAF5F5),
+                            contentColor = Color(0xFF004D40)
+                        ),
+                        border = BorderStroke(1.dp, Color(0xFF007A7E))
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Default.FilterList, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color(0xFF007A7E))
+                                Text("Filter: $currentCatName", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFF007A7E))
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = categoryDropdownExpanded,
+                        onDismissRequest = { categoryDropdownExpanded = false },
+                        modifier = Modifier.fillMaxWidth(0.9f).background(Color.White)
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Semua Kategori",
+                                    fontWeight = if (selectedCategoryId == null) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (selectedCategoryId == null) Color(0xFF007A7E) else Color.Unspecified
+                                )
+                            },
+                            onClick = {
+                                selectedCategoryId = null
+                                categoryDropdownExpanded = false
+                            }
+                        )
+                        HorizontalDivider()
+                        categories.forEach { cat ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        cat.name,
+                                        fontWeight = if (selectedCategoryId == cat.id) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (selectedCategoryId == cat.id) Color(0xFF007A7E) else Color.Unspecified
+                                    )
+                                },
+                                onClick = {
+                                    selectedCategoryId = cat.id
+                                    categoryDropdownExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (isAdmin) {
+                    FilledTonalButton(
+                        onClick = { showToppingManagerDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = Color(0xFFE0F2F1),
+                            contentColor = Color(0xFF00695C)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.height(42.dp)
+                    ) {
+                        Icon(Icons.Default.RestaurantMenu, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Topping (${allToppings.size})", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
                 }
             }
 
@@ -1229,6 +2670,7 @@ fun ProductManagementScreen(viewModel: CashierViewModel) {
                 ) {
                     items(filteredList) { prod ->
                         val catName = categories.find { it.id == prod.categoryId }?.name ?: "Tanpa Kategori"
+                        val prodVariants = allVariants.filter { it.productId == prod.id }
                         var showEditDialogForProd by remember { mutableStateOf(false) }
 
                         Card(
@@ -1238,60 +2680,149 @@ fun ProductManagementScreen(viewModel: CashierViewModel) {
                             shape = RoundedCornerShape(12.dp),
                             elevation = CardDefaults.cardElevation(1.dp)
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(16.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(14.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = prod.name,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row {
-                                        Text("SKU: ${prod.sku}", fontSize = 11.sp, color = Color.Gray)
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Text("Kategori: $catName", fontSize = 11.sp, color = Color(0xFF00796B))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = prod.name,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("SKU: ${prod.sku}", fontSize = 11.sp, color = Color.Gray)
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text("Kategori: $catName", fontSize = 11.sp, color = Color(0xFF007A7E))
+                                        }
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = formatRupiah(prod.price),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 15.sp,
+                                            color = Color(0xFF007A7E)
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        val displayStock = if (prodVariants.isNotEmpty()) prodVariants.sumOf { it.stockQuantity } else prod.stockQuantity
+                                        val soldQty = productSalesStats[prod.id] ?: 0
+                                        Text(
+                                            text = if (prodVariants.isNotEmpty()) "Stok: $displayStock (${prodVariants.size} Varian) • Terjual: $soldQty" else "Stok: $displayStock • Terjual: $soldQty",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (displayStock <= 5) Color.Red else Color.Gray
+                                        )
                                     }
                                 }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = formatRupiah(prod.price),
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 15.sp,
-                                        color = Color(0xFF00796B)
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "Stok: ${prod.stockQuantity}",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (prod.stockQuantity <= 5) Color.Red else Color.Gray
-                                    )
+
+                                // Variant summary & direct action for Admin
+                                Spacer(modifier = Modifier.height(8.dp))
+                                HorizontalDivider(color = Color(0xFFF5F5F5), thickness = 1.dp)
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (prodVariants.isNotEmpty()) {
+                                        val totalVarStock = prodVariants.sumOf { it.stockQuantity }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Tune,
+                                                contentDescription = null,
+                                                tint = Color(0xFF007A7E),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (prodVariants.size > 1) "${prodVariants.size} Varian Rasa (Total: $totalVarStock Unit)" else "1 Varian Rasa (Total: $totalVarStock Unit)",
+                                                fontSize = 11.sp,
+                                                color = Color(0xFF007A7E),
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "Belum ada varian rasa",
+                                            fontSize = 11.sp,
+                                            color = Color.Gray
+                                        )
+                                    }
+
+                                    if (isAdmin) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xFFFFF3E0),
+                                            modifier = Modifier.clickable {
+                                                selectedProductForVariants = prod
+                                            }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Edit,
+                                                    contentDescription = "Kelola Varian",
+                                                    tint = Color(0xFFE65100),
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = "Kelola Varian",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFE65100)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        // Edit Product Dialog
+                        // Product Detail or Edit Dialog
                         if (showEditDialogForProd) {
-                            ProductFormDialog(
-                                isEdit = true,
-                                initialProduct = prod,
-                                categories = categories,
-                                onDismiss = { showEditDialogForProd = false },
-                                onConfirm = { updated ->
-                                    viewModel.updateProduct(updated)
-                                    showEditDialogForProd = false
-                                },
-                                onDelete = {
-                                    viewModel.deleteProduct(prod)
-                                    showEditDialogForProd = false
-                                }
-                            )
+                            if (isAdmin) {
+                                ProductFormDialog(
+                                    isEdit = true,
+                                    initialProduct = prod,
+                                    categories = categories,
+                                    variants = allVariants.filter { it.productId == prod.id },
+                                    onDismiss = { showEditDialogForProd = false },
+                                    onConfirm = { updated ->
+                                        viewModel.updateProduct(updated)
+                                        showEditDialogForProd = false
+                                    },
+                                    onDelete = {
+                                        viewModel.deleteProduct(prod)
+                                        showEditDialogForProd = false
+                                    }
+                                )
+                            } else {
+                                ProductReadOnlyDetailDialog(
+                                    product = prod,
+                                    categoryName = catName,
+                                    variants = allVariants.filter { it.productId == prod.id },
+                                    soldCount = productSalesStats[prod.id] ?: 0,
+                                    onDismiss = { showEditDialogForProd = false },
+                                    onEditStockClicked = {
+                                        viewModel.navigateTo(Screen.STOK)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1299,8 +2830,8 @@ fun ProductManagementScreen(viewModel: CashierViewModel) {
         }
     }
 
-    // Add Product Dialog
-    if (showAddDialog) {
+    // Add Product Dialog (Admin Only)
+    if (showAddDialog && isAdmin) {
         ProductFormDialog(
             isEdit = false,
             initialProduct = null,
@@ -1312,6 +2843,169 @@ fun ProductManagementScreen(viewModel: CashierViewModel) {
             }
         )
     }
+
+    // Admin Variant Manager Dialog
+    val selProdForVars = selectedProductForVariants
+    if (selProdForVars != null && isAdmin) {
+        AdminVariantManagerDialog(
+            product = selProdForVars,
+            variants = allVariants.filter { it.productId == selProdForVars.id },
+            viewModel = viewModel,
+            onDismiss = { selectedProductForVariants = null }
+        )
+    }
+
+    // Admin Topping Manager Dialog
+    if (showToppingManagerDialog && isAdmin) {
+        AdminToppingManagerDialog(
+            toppings = allToppings,
+            viewModel = viewModel,
+            onDismiss = { showToppingManagerDialog = false }
+        )
+    }
+}
+
+@Composable
+fun ProductReadOnlyDetailDialog(
+    product: Product,
+    categoryName: String,
+    variants: List<ProductVariant> = emptyList(),
+    soldCount: Int = 0,
+    onDismiss: () -> Unit,
+    onEditStockClicked: (() -> Unit)? = null
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ShoppingBag,
+                    contentDescription = null,
+                    tint = Color(0xFF007A7E)
+                )
+                Text(
+                    text = "Detail Produk",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF8F9FA)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(0.8.dp, Color(0xFFE0E0E0))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ReadOnlyDetailRow("Nama Produk", product.name)
+                        ReadOnlyDetailRow("Kode SKU", product.sku.ifBlank { "-" })
+                        ReadOnlyDetailRow("Kategori", categoryName)
+                        ReadOnlyDetailRow("Harga Jual", formatRupiah(product.price))
+                        ReadOnlyDetailRow("Total Terjual", "$soldCount Unit")
+                        val effectiveStock = if (variants.isNotEmpty()) variants.sumOf { it.stockQuantity } else product.stockQuantity
+                        ReadOnlyDetailRow(
+                            "Stok Fisik",
+                            if (variants.isNotEmpty()) "$effectiveStock Unit (${variants.size} Varian Terakumulasi)" else "${product.stockQuantity} Unit"
+                        )
+                    }
+                }
+
+                if (variants.isNotEmpty()) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF0FDF4)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(0.8.dp, Color(0xFFBBEFDB))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Pilihan Rasa / Varian (${variants.size}):",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF007A7E)
+                            )
+                            variants.forEach { v ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(v.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1D1B20))
+                                        if (v.priceAdjustment > 0.0) {
+                                            Text("+${formatRupiah(v.priceAdjustment)}", fontSize = 10.sp, color = Color(0xFF007A7E))
+                                        }
+                                    }
+                                    Surface(
+                                        color = if (v.stockQuantity > 0) Color(0xFFE8F5E9) else Color(0xFFFFEBEE),
+                                        shape = RoundedCornerShape(4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (v.stockQuantity > 0) "Stok: ${v.stockQuantity}" else "Habis",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (v.stockQuantity > 0) Color(0xFF2E7D32) else Color(0xFFC62828),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onEditStockClicked != null) {
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onEditStockClicked()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
+                    ) {
+                        Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Ajukan Koreksi Stok")
+                    }
+                }
+                OutlinedButton(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF007A7E))
+                ) {
+                    Text("Tutup")
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun ReadOnlyDetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, fontSize = 13.sp, color = Color.Gray, fontWeight = FontWeight.Medium)
+        Text(value, fontSize = 13.sp, color = Color(0xFF1D1B20), fontWeight = FontWeight.Bold)
+    }
 }
 
 @Composable
@@ -1319,13 +3013,16 @@ fun ProductFormDialog(
     isEdit: Boolean,
     initialProduct: Product?,
     categories: List<Category>,
+    variants: List<ProductVariant> = emptyList(),
     onDismiss: () -> Unit,
     onConfirm: (Product) -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
+    val hasVariants = variants.isNotEmpty()
+    val accumulatedVariantStock = if (hasVariants) variants.sumOf { it.stockQuantity } else 0
     var name by remember { mutableStateOf(initialProduct?.name ?: "") }
     var priceStr by remember { mutableStateOf(initialProduct?.price?.toInt()?.toString() ?: "") }
-    var stockStr by remember { mutableStateOf(initialProduct?.stockQuantity?.toString() ?: "") }
+    var stockStr by remember { mutableStateOf(if (hasVariants) accumulatedVariantStock.toString() else (initialProduct?.stockQuantity?.toString() ?: "")) }
     var selectedCatId by remember { mutableStateOf(initialProduct?.categoryId ?: (categories.firstOrNull()?.id ?: 1)) }
     var dropdownExpanded by remember { mutableStateOf(false) }
 
@@ -1397,10 +3094,41 @@ fun ProductFormDialog(
                     shape = RoundedCornerShape(12.dp)
                 )
 
+                if (hasVariants) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFE0F2F1)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.Layers, contentDescription = null, tint = Color(0xFF007A7E), modifier = Modifier.size(20.dp))
+                            Column {
+                                Text(
+                                    text = if (variants.size > 1) "Total Stok Terakumulasi: $accumulatedVariantStock Unit" else "Total Stok Produk: $accumulatedVariantStock Unit",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF007A7E)
+                                )
+                                Text(
+                                    text = "Total stok dihitung otomatis dari akumulasi ${variants.size} varian rasa.",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF004D40)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
-                    value = stockStr,
-                    onValueChange = { stockStr = it },
-                    label = { Text("Stok") },
+                    value = if (hasVariants) "$accumulatedVariantStock Unit" else stockStr,
+                    onValueChange = { if (!hasVariants) stockStr = it },
+                    label = { Text(if (hasVariants) "Total Stok (${variants.size} Varian Terakumulasi)" else "Stok") },
+                    readOnly = hasVariants,
+                    enabled = !hasVariants,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp)
@@ -1424,7 +3152,7 @@ fun ProductFormDialog(
                     Button(
                         onClick = {
                             val pr = priceStr.toDoubleOrNull() ?: 0.0
-                            val st = stockStr.toIntOrNull() ?: 0
+                            val st = if (hasVariants) accumulatedVariantStock else (stockStr.toIntOrNull() ?: 0)
                             if (name.isNotBlank()) {
                                 onConfirm(
                                     Product(
@@ -1829,7 +3557,7 @@ fun BarcodeScannerDialog(
 // 3. STOCK / INVENTORY MANAGEMENT SCREEN
 // ----------------------------------------------------
 @Composable
-fun StockManagementScreen(viewModel: CashierViewModel) {
+fun OldStockManagementScreen(viewModel: CashierViewModel) {
     val products by viewModel.products.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
 
@@ -1846,7 +3574,7 @@ fun StockManagementScreen(viewModel: CashierViewModel) {
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { showAddProductDialog = true },
-                containerColor = Color(0xFF00796B),
+                containerColor = Color(0xFF007A7E),
                 contentColor = Color.White,
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text("Tambah Produk Baru", fontWeight = FontWeight.Bold) }
@@ -1887,7 +3615,7 @@ fun StockManagementScreen(viewModel: CashierViewModel) {
                         onClick = { categoryDropdownExpanded = true },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF004D40))
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF007A7E))
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1914,7 +3642,7 @@ fun StockManagementScreen(viewModel: CashierViewModel) {
                                 Text(
                                     "Semua Kategori",
                                     fontWeight = if (selectedCategoryId == null) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (selectedCategoryId == null) Color(0xFF00796B) else Color.Unspecified
+                                    color = if (selectedCategoryId == null) Color(0xFF007A7E) else Color.Unspecified
                                 )
                             },
                             onClick = {
@@ -1928,7 +3656,7 @@ fun StockManagementScreen(viewModel: CashierViewModel) {
                                     Text(
                                         cat.name,
                                         fontWeight = if (selectedCategoryId == cat.id) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (selectedCategoryId == cat.id) Color(0xFF00796B) else Color.Unspecified
+                                        color = if (selectedCategoryId == cat.id) Color(0xFF007A7E) else Color.Unspecified
                                     )
                                 },
                                 onClick = {
@@ -2000,7 +3728,7 @@ fun StockManagementScreen(viewModel: CashierViewModel) {
                                                     text = categoryName,
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = Color(0xFF00796B),
+                                                    color = Color(0xFF007A7E),
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
@@ -2060,7 +3788,7 @@ fun StockManagementScreen(viewModel: CashierViewModel) {
                                             Icon(
                                                 imageVector = Icons.Default.Add,
                                                 contentDescription = "Tambah 1",
-                                                tint = Color(0xFF00796B),
+                                                tint = Color(0xFF007A7E),
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -2068,7 +3796,7 @@ fun StockManagementScreen(viewModel: CashierViewModel) {
                                         // Custom Add Qty Button
                                         Button(
                                             onClick = { selectedProductForAddStock = prod },
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00796B)),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                                             shape = RoundedCornerShape(8.dp),
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                         ) {
@@ -2105,8 +3833,9 @@ fun StockManagementScreen(viewModel: CashierViewModel) {
     }
 
     // Custom Add Stock Quantity Dialog
-    if (selectedProductForAddStock != null) {
-        val prod = selectedProductForAddStock!!
+    val prodAddStock = selectedProductForAddStock
+    if (prodAddStock != null) {
+        val prod = prodAddStock
         var addQtyStr by remember { mutableStateOf("") }
         val addQty = addQtyStr.toIntOrNull() ?: 0
 
@@ -2139,7 +3868,7 @@ fun StockManagementScreen(viewModel: CashierViewModel) {
                             Text(
                                 text = "Stok Baru: ${prod.stockQuantity} + $addQty = ${prod.stockQuantity + addQty}",
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF00796B),
+                                color = Color(0xFF007A7E),
                                 fontSize = 13.sp,
                                 modifier = Modifier.padding(10.dp)
                             )
@@ -2156,7 +3885,7 @@ fun StockManagementScreen(viewModel: CashierViewModel) {
                         selectedProductForAddStock = null
                     },
                     enabled = addQty > 0,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00796B))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
                 ) {
                     Text("Tambah Stok")
                 }
@@ -2184,27 +3913,13 @@ fun CategoryManagementScreen(viewModel: CashierViewModel) {
             val context = LocalContext.current
             OptTopBar(
                 title = "Kategori Produk",
-                onBack = { viewModel.navigateBack() },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            viewModel.seedWarkopediaMenu(force = true)
-                            Toast.makeText(context, "Menu Warkopedia berhasil dimuat!", Toast.LENGTH_SHORT).show()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.RestaurantMenu,
-                            contentDescription = "Muat Menu Warkopedia",
-                            tint = Color.White
-                        )
-                    }
-                }
+                onBack = { viewModel.navigateBack() }
             )
         },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showAddDialog = true },
-                containerColor = Color(0xFF00796B),
+                containerColor = Color(0xFF007A7E),
                 contentColor = Color.White,
                 shape = CircleShape
             ) {
@@ -2302,7 +4017,7 @@ fun CategoryManagementScreen(viewModel: CashierViewModel) {
                         showAddDialog = false
                     }
                 }) {
-                    Text("Tambah", color = Color(0xFF00796B))
+                    Text("Tambah", color = Color(0xFF007A7E))
                 }
             },
             dismissButton = {
@@ -2329,7 +4044,7 @@ fun CustomerManagementScreen(viewModel: CashierViewModel) {
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showAddDialog = true },
-                containerColor = Color(0xFF00796B),
+                containerColor = Color(0xFF007A7E),
                 contentColor = Color.White,
                 shape = CircleShape
             ) {
@@ -2417,7 +4132,7 @@ fun CustomerManagementScreen(viewModel: CashierViewModel) {
                                         text = cust.name.firstOrNull()?.uppercase() ?: "P",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 18.sp,
-                                        color = Color(0xFF00796B)
+                                        color = Color(0xFF007A7E)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -2480,7 +4195,7 @@ fun CustomerManagementScreen(viewModel: CashierViewModel) {
                                         "$loyaltyPoints Pts",
                                         fontWeight = FontWeight.Black,
                                         fontSize = 14.sp,
-                                        color = Color(0xFF00796B)
+                                        color = Color(0xFF007A7E)
                                     )
                                 }
 
@@ -2491,7 +4206,7 @@ fun CustomerManagementScreen(viewModel: CashierViewModel) {
                                         Icon(
                                             imageVector = Icons.Default.ShoppingBag,
                                             contentDescription = null,
-                                            tint = Color(0xFF00796B),
+                                            tint = Color(0xFF007A7E),
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
@@ -2512,7 +4227,7 @@ fun CustomerManagementScreen(viewModel: CashierViewModel) {
                                         Icon(
                                             imageVector = Icons.Default.Payments,
                                             contentDescription = null,
-                                            tint = Color(0xFF00796B),
+                                            tint = Color(0xFF007A7E),
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
@@ -2558,7 +4273,7 @@ fun CustomerManagementScreen(viewModel: CashierViewModel) {
                                     Icon(
                                         imageVector = Icons.Default.History,
                                         contentDescription = null,
-                                        tint = Color(0xFF00796B)
+                                        tint = Color(0xFF007A7E)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("Riwayat Belanja: ${cust.name}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -2597,7 +4312,7 @@ fun CustomerManagementScreen(viewModel: CashierViewModel) {
                                                             modifier = Modifier.fillMaxWidth(),
                                                             horizontalArrangement = Arrangement.SpaceBetween
                                                         ) {
-                                                            Text(tx.id, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF00796B))
+                                                            Text(tx.id, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF007A7E))
                                                             Text(
                                                                 text = tx.paymentStatus,
                                                                 fontSize = 10.sp,
@@ -2629,7 +4344,7 @@ fun CustomerManagementScreen(viewModel: CashierViewModel) {
                             confirmButton = {
                                 Button(
                                     onClick = { showHistoryDialog = false },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00796B))
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
                                 ) {
                                     Text("Tutup")
                                 }
@@ -2696,7 +4411,7 @@ fun CustomerFormDialog(
                     onConfirm(Customer(id = initialCustomer?.id ?: 0, name = name, phone = phone, address = address))
                 }
             }) {
-                Text("Simpan", color = Color(0xFF00796B))
+                Text("Simpan", color = Color(0xFF007A7E))
             }
         },
         dismissButton = {
@@ -2721,7 +4436,7 @@ fun ExpenseManagementScreen(viewModel: CashierViewModel) {
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { showAddDialog = true },
-                containerColor = Color(0xFF00796B),
+                containerColor = Color(0xFF007A7E),
                 contentColor = Color.White,
                 shape = CircleShape
             ) {
@@ -2836,7 +4551,7 @@ fun ExpenseFormDialog(
                     onConfirm(Expense(id = initialExpense?.id ?: 0, description = desc, amount = amt, timestamp = initialExpense?.timestamp ?: System.currentTimeMillis()))
                 }
             }) {
-                Text("Simpan", color = Color(0xFF00796B))
+                Text("Simpan", color = Color(0xFF007A7E))
             }
         },
         dismissButton = {
@@ -2869,7 +4584,7 @@ fun PromoManagementScreen(viewModel: CashierViewModel) {
                     editingPromo = null
                     showDialog = true
                 },
-                containerColor = Color(0xFF00796B),
+                containerColor = Color(0xFF007A7E),
                 contentColor = Color.White,
                 shape = RoundedCornerShape(16.dp),
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
@@ -2978,7 +4693,7 @@ fun PromoManagementScreen(viewModel: CashierViewModel) {
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (pct >= 40) Color(0xFFFCE4EC) else Color(0xFFE0F2F1),
-                                    contentColor = if (pct >= 40) Color(0xFFC2185B) else Color(0xFF00796B)
+                                    contentColor = if (pct >= 40) Color(0xFFC2185B) else Color(0xFF007A7E)
                                 ),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                 modifier = Modifier.height(36.dp)
@@ -2995,25 +4710,84 @@ fun PromoManagementScreen(viewModel: CashierViewModel) {
             }
 
             // Filter Tabs
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = filterTab == "SEMUA",
-                    onClick = { filterTab = "SEMUA" },
-                    label = { Text("Semua (${promos.size})", fontSize = 12.sp) }
-                )
-                FilterChip(
-                    selected = filterTab == "PERSEN",
-                    onClick = { filterTab = "PERSEN" },
-                    label = { Text("Diskon Persen (${promos.count { it.type == "diskon_persen" || it.discountPercent > 0 }})", fontSize = 12.sp) }
-                )
-                FilterChip(
-                    selected = filterTab == "AKTIF",
-                    onClick = { filterTab = "AKTIF" },
-                    label = { Text("Aktif (${promos.count { it.isActive }})", fontSize = 12.sp) }
-                )
+            // Promo Filter Dropdown
+            var promoFilterDropdownExpanded by remember { mutableStateOf(false) }
+            val currentPromoFilterLabel = when (filterTab) {
+                "PERSEN" -> "Diskon Persen (${promos.count { it.type == "diskon_persen" || it.discountPercent > 0 }})"
+                "AKTIF" -> "Promo Aktif (${promos.count { it.isActive }})"
+                else -> "Semua Promo (${promos.size})"
+            }
+
+            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                OutlinedButton(
+                    onClick = { promoFilterDropdownExpanded = true },
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = Color(0xFFEAF5F5),
+                        contentColor = Color(0xFF004D40)
+                    ),
+                    border = BorderStroke(1.dp, Color(0xFF007A7E))
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.FilterList, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color(0xFF007A7E))
+                            Text("Filter Promo: $currentPromoFilterLabel", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFF007A7E))
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = promoFilterDropdownExpanded,
+                    onDismissRequest = { promoFilterDropdownExpanded = false },
+                    modifier = Modifier.fillMaxWidth(0.9f).background(Color.White)
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "Semua Promo (${promos.size})",
+                                fontWeight = if (filterTab == "SEMUA") FontWeight.Bold else FontWeight.Normal,
+                                color = if (filterTab == "SEMUA") Color(0xFF007A7E) else Color.Unspecified
+                            )
+                        },
+                        onClick = {
+                            filterTab = "SEMUA"
+                            promoFilterDropdownExpanded = false
+                        }
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "Diskon Persen (${promos.count { it.type == "diskon_persen" || it.discountPercent > 0 }})",
+                                fontWeight = if (filterTab == "PERSEN") FontWeight.Bold else FontWeight.Normal,
+                                color = if (filterTab == "PERSEN") Color(0xFF007A7E) else Color.Unspecified
+                            )
+                        },
+                        onClick = {
+                            filterTab = "PERSEN"
+                            promoFilterDropdownExpanded = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "Promo Aktif (${promos.count { it.isActive }})",
+                                fontWeight = if (filterTab == "AKTIF") FontWeight.Bold else FontWeight.Normal,
+                                color = if (filterTab == "AKTIF") Color(0xFF007A7E) else Color.Unspecified
+                            )
+                        },
+                        onClick = {
+                            filterTab = "AKTIF"
+                            promoFilterDropdownExpanded = false
+                        }
+                    )
+                }
             }
 
             // Promo List
@@ -3067,7 +4841,7 @@ fun PromoManagementScreen(viewModel: CashierViewModel) {
                                 )
                                 showDialog = true
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00796B)),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Text("Buat Promo 15% Sekarang", fontWeight = FontWeight.Bold)
@@ -3123,7 +4897,7 @@ fun PromoManagementScreen(viewModel: CashierViewModel) {
                                                 text = if (pct > 0.0) "${pct.toInt()}%" else "Rp",
                                                 fontWeight = FontWeight.ExtraBold,
                                                 fontSize = 13.sp,
-                                                color = if (pct > 0.0) Color(0xFFC2185B) else Color(0xFF00796B)
+                                                color = if (pct > 0.0) Color(0xFFC2185B) else Color(0xFF007A7E)
                                             )
                                         }
 
@@ -3157,7 +4931,7 @@ fun PromoManagementScreen(viewModel: CashierViewModel) {
                                             onCheckedChange = { viewModel.togglePromoStatus(promo) },
                                             colors = SwitchDefaults.colors(
                                                 checkedThumbColor = Color.White,
-                                                checkedTrackColor = Color(0xFF00796B)
+                                                checkedTrackColor = Color(0xFF007A7E)
                                             )
                                         )
                                     }
@@ -3247,7 +5021,7 @@ fun PromoManagementScreen(viewModel: CashierViewModel) {
                                         if (isSelectedInKasir) {
                                             Button(
                                                 onClick = { viewModel.selectPromo(null) },
-                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50)),
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                                                 shape = RoundedCornerShape(8.dp),
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                                 modifier = Modifier.height(32.dp)
@@ -3266,9 +5040,9 @@ fun PromoManagementScreen(viewModel: CashierViewModel) {
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                                 modifier = Modifier.height(32.dp)
                                             ) {
-                                                Icon(Icons.Default.LocalOffer, contentDescription = null, tint = Color(0xFF00796B), modifier = Modifier.size(14.dp))
+                                                Icon(Icons.Default.LocalOffer, contentDescription = null, tint = Color(0xFF007A7E), modifier = Modifier.size(14.dp))
                                                 Spacer(modifier = Modifier.width(4.dp))
-                                                Text("Gunakan di Kasir", fontSize = 11.sp, color = Color(0xFF00796B), fontWeight = FontWeight.Bold)
+                                                Text("Gunakan di Kasir", fontSize = 11.sp, color = Color(0xFF007A7E), fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     } else {
@@ -3283,7 +5057,7 @@ fun PromoManagementScreen(viewModel: CashierViewModel) {
                                             },
                                             modifier = Modifier.size(32.dp)
                                         ) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Edit Promo", tint = Color(0xFF00796B), modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Default.Edit, contentDescription = "Edit Promo", tint = Color(0xFF007A7E), modifier = Modifier.size(18.dp))
                                         }
                                         IconButton(
                                             onClick = { viewModel.deletePromo(promo) },
@@ -3477,7 +5251,7 @@ fun PromoFormDialog(
                         text = "Pilih Cepat Persentase Diskon (10% - 50%):",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF00796B)
+                        color = Color(0xFF007A7E)
                     )
                     // Chips for 10%, 15%, 20%, 25%, 30%, 35%, 40%, 45%, 50%
                     Row(
@@ -3498,7 +5272,7 @@ fun PromoFormDialog(
                                 },
                                 label = { Text("$pct%", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Color(0xFF00796B),
+                                    selectedContainerColor = Color(0xFF007A7E),
                                     selectedLabelColor = Color.White
                                 )
                             )
@@ -3511,7 +5285,7 @@ fun PromoFormDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Besaran Diskon: ${percentValue.toInt()}%", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF00796B))
+                        Text("Besaran Diskon: ${percentValue.toInt()}%", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF007A7E))
                     }
                     Slider(
                         value = percentValue.toFloat(),
@@ -3519,8 +5293,8 @@ fun PromoFormDialog(
                         valueRange = 5f..75f,
                         steps = 13,
                         colors = SliderDefaults.colors(
-                            thumbColor = Color(0xFF00796B),
-                            activeTrackColor = Color(0xFF00796B)
+                            thumbColor = Color(0xFF007A7E),
+                            activeTrackColor = Color(0xFF007A7E)
                         )
                     )
                 } else {
@@ -3557,7 +5331,7 @@ fun PromoFormDialog(
                         ),
                         border = BorderStroke(
                             1.dp,
-                            if (applyScope == "ALL") Color(0xFF00796B) else Color.Transparent
+                            if (applyScope == "ALL") Color(0xFF007A7E) else Color.Transparent
                         ),
                         shape = RoundedCornerShape(10.dp)
                     ) {
@@ -3568,7 +5342,7 @@ fun PromoFormDialog(
                             Icon(
                                 imageVector = Icons.Default.CheckCircle,
                                 contentDescription = null,
-                                tint = if (applyScope == "ALL") Color(0xFF00796B) else Color.Gray,
+                                tint = if (applyScope == "ALL") Color(0xFF007A7E) else Color.Gray,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
@@ -3576,7 +5350,7 @@ fun PromoFormDialog(
                                 text = "Semua Produk",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
-                                color = if (applyScope == "ALL") Color(0xFF00796B) else Color.DarkGray
+                                color = if (applyScope == "ALL") Color(0xFF007A7E) else Color.DarkGray
                             )
                             Text("Seluruh katalog", fontSize = 10.sp, color = Color.Gray)
                         }
@@ -3595,7 +5369,7 @@ fun PromoFormDialog(
                         ),
                         border = BorderStroke(
                             1.dp,
-                            if (applyScope == "SELECTED") Color(0xFF00796B) else Color.Transparent
+                            if (applyScope == "SELECTED") Color(0xFF007A7E) else Color.Transparent
                         ),
                         shape = RoundedCornerShape(10.dp)
                     ) {
@@ -3606,7 +5380,7 @@ fun PromoFormDialog(
                             Icon(
                                 imageVector = Icons.Default.ShoppingBag,
                                 contentDescription = null,
-                                tint = if (applyScope == "SELECTED") Color(0xFF00796B) else Color.Gray,
+                                tint = if (applyScope == "SELECTED") Color(0xFF007A7E) else Color.Gray,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.height(4.dp))
@@ -3614,7 +5388,7 @@ fun PromoFormDialog(
                                 text = "Beberapa Produk",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
-                                color = if (applyScope == "SELECTED") Color(0xFF00796B) else Color.DarkGray
+                                color = if (applyScope == "SELECTED") Color(0xFF007A7E) else Color.DarkGray
                             )
                             Text("${selectedProductIds.size} produk terpilih", fontSize = 10.sp, color = Color.Gray)
                         }
@@ -3639,7 +5413,7 @@ fun PromoFormDialog(
                                     text = "Pilih Produk Promo (${selectedProductIds.size} dipilih):",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF00796B)
+                                    color = Color(0xFF007A7E)
                                 )
                                 Row {
                                     TextButton(
@@ -3724,7 +5498,7 @@ fun PromoFormDialog(
                                                             selectedProductIds - prod.id
                                                         }
                                                     },
-                                                    colors = CheckboxDefaults.colors(checkedColor = Color(0xFF00796B))
+                                                    colors = CheckboxDefaults.colors(checkedColor = Color(0xFF007A7E))
                                                 )
                                                 Column {
                                                     Text(text = prod.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -3766,7 +5540,7 @@ fun PromoFormDialog(
                         onCheckedChange = { isActive = it },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = Color(0xFF00796B)
+                            checkedTrackColor = Color(0xFF007A7E)
                         )
                     )
                 }
@@ -3781,7 +5555,7 @@ fun PromoFormDialog(
                         OutlinedButton(
                             onClick = onDelete,
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF007A7E)),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Hapus", fontWeight = FontWeight.Bold)
@@ -3815,7 +5589,7 @@ fun PromoFormDialog(
                                 )
                             )
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00796B)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1.5f)
                     ) {
@@ -3842,7 +5616,7 @@ fun PromoSelectionDialog(
         onDismissRequest = onDismiss,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.LocalOffer, contentDescription = null, tint = Color(0xFF00796B), modifier = Modifier.size(22.dp))
+                Icon(Icons.Default.LocalOffer, contentDescription = null, tint = Color(0xFF007A7E), modifier = Modifier.size(22.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Pilih Promo / Diskon", fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
@@ -3860,7 +5634,7 @@ fun PromoSelectionDialog(
                             viewModel.selectPromo(null)
                             onDismiss()
                         },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD32F2F)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF007A7E)),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -3895,7 +5669,7 @@ fun PromoSelectionDialog(
                             ),
                             border = BorderStroke(
                                 1.dp,
-                                if (isSelected) Color(0xFF00796B) else Color(0xFFE0E0E0)
+                                if (isSelected) Color(0xFF007A7E) else Color(0xFFE0E0E0)
                             ),
                             shape = RoundedCornerShape(10.dp)
                         ) {
@@ -3912,7 +5686,7 @@ fun PromoSelectionDialog(
                                             Box(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(4.dp))
-                                                    .background(Color(0xFF00796B))
+                                                    .background(Color(0xFF007A7E))
                                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                                             ) {
                                                 Text(
@@ -3957,10 +5731,207 @@ fun PromoSelectionDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Tutup", color = Color(0xFF00796B))
+                Text("Tutup", color = Color(0xFF007A7E))
             }
         }
     )
+}
+
+@Composable
+fun OrderCartItemRow(
+    item: OrderCartItem,
+    viewModel: CashierViewModel
+) {
+    var showDiscountDialog by remember { mutableStateOf(false) }
+    var discountInput by remember { mutableStateOf(if (item.unitDiscount > 0.0) item.unitDiscount.toInt().toString() else "") }
+
+    if (showDiscountDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscountDialog = false },
+            title = { Text("Atur Diskon: ${item.title}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Pilih Cepat Diskon Persen:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007A7E))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(10, 15, 20, 25, 30, 35, 40, 50).forEach { pct ->
+                            Button(
+                                onClick = {
+                                    val cut = (item.unitPrice * pct / 100.0).toInt()
+                                    discountInput = cut.toString()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFE0F2F1),
+                                    contentColor = Color(0xFF007A7E)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text("$pct%", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    Text("Atau masukkan nominal potongan (Rp) per unit:", fontSize = 12.sp, color = Color.Gray)
+                    OutlinedTextField(
+                        value = discountInput,
+                        onValueChange = { discountInput = it },
+                        placeholder = { Text("Contoh: 5000") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (discountInput.isNotBlank()) {
+                        val discVal = discountInput.toDoubleOrNull() ?: 0.0
+                        val finalUnitPrice = (item.unitPrice - discVal).coerceAtLeast(0.0)
+                        Text(
+                            text = "Harga per unit setelah diskon: ${formatRupiah(finalUnitPrice)}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF2E7D32)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val disc = discountInput.toDoubleOrNull() ?: 0.0
+                        viewModel.setOrderCartItemDiscount(item.id, disc)
+                        showDiscountDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
+                ) {
+                    Text("Terapkan")
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (item.unitDiscount > 0.0) {
+                        TextButton(onClick = {
+                            viewModel.setOrderCartItemDiscount(item.id, 0.0)
+                            showDiscountDialog = false
+                        }) {
+                            Text("Hapus Diskon", color = Color.Red)
+                        }
+                    }
+                    TextButton(onClick = { showDiscountDialog = false }) {
+                        Text("Batal")
+                    }
+                }
+            }
+        )
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(10.dp),
+        elevation = CardDefaults.cardElevation(0.5.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = Color(0xFF1D1B20)
+                )
+                if (item.modifiersSummary.isNotBlank()) {
+                    Text(
+                        text = item.modifiersSummary,
+                        fontSize = 11.sp,
+                        color = Color(0xFF007A7E),
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "@ ${formatRupiah(item.effectiveUnitPrice)}",
+                        fontSize = 11.sp,
+                        color = Color.Gray,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (item.unitDiscount > 0.0) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFFFCE4EC))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "-${formatRupiah(item.unitDiscount)}",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFC2185B)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Sub: ${formatRupiah(item.totalPrice)}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1D1B20)
+                    )
+                }
+            }
+
+            // Controls
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { showDiscountDialog = true },
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LocalOffer,
+                        contentDescription = "Diskon Item",
+                        tint = if (item.unitDiscount > 0.0) Color(0xFFC2185B) else Color.Gray,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { viewModel.minusOrderCartItem(item.id) },
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Icon(
+                        imageVector = if (item.quantity == 1) Icons.Default.Delete else Icons.Default.Remove,
+                        contentDescription = null,
+                        tint = if (item.quantity == 1) Color(0xFFC62828) else Color.DarkGray,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Text(
+                    text = item.quantity.toString(),
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                IconButton(
+                    onClick = { viewModel.plusOrderCartItem(item.id) },
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Icon(imageVector = Icons.Default.Add, contentDescription = null, tint = Color(0xFF007A7E), modifier = Modifier.size(15.dp))
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -3981,7 +5952,7 @@ fun CartItemRow(
             title = { Text("Atur Diskon: ${p.name}", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Pilih Cepat Diskon Persen:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF00796B))
+                    Text("Pilih Cepat Diskon Persen:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007A7E))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3996,8 +5967,8 @@ fun CartItemRow(
                                 },
                                 shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFFCE4EC),
-                                    contentColor = Color(0xFFC2185B)
+                                    containerColor = Color(0xFFE0F2F1),
+                                    contentColor = Color(0xFF007A7E)
                                 ),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier.height(32.dp)
@@ -4036,7 +6007,7 @@ fun CartItemRow(
                         viewModel.setItemDiscount(p.id, disc)
                         showDiscountDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00796B))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
                 ) {
                     Text("Terapkan")
                 }
@@ -4169,7 +6140,8 @@ fun ColumnScope.ProductCatalogSection(
     filteredProds: List<Product>,
     viewModel: CashierViewModel,
     isLandscape: Boolean,
-    context: Context
+    context: Context,
+    onProductClick: (Product) -> Unit = { viewModel.addToCart(it) }
 ) {
     // Products to choose from catalog
     Text(
@@ -4263,9 +6235,15 @@ fun ColumnScope.ProductCatalogSection(
             contentPadding = PaddingValues(bottom = if (isLandscape) 16.dp else 80.dp)
         ) {
             items(filteredProds, key = { it.id }) { prod ->
+                val prodVariants = viewModel.allVariants.value.filter { it.productId == prod.id }
+                val hasVariants = prodVariants.isNotEmpty()
+                val effectiveStock = if (hasVariants) prodVariants.sumOf { it.stockQuantity } else prod.stockQuantity
                 AnimatedCatalogProductCard(
                     prod = prod,
-                    onAddToCart = { viewModel.addToCart(prod) }
+                    hasVariants = hasVariants,
+                    effectiveStock = effectiveStock,
+                    variantCount = prodVariants.size,
+                    onAddToCart = { onProductClick(prod) }
                 )
             }
         }
@@ -4275,6 +6253,9 @@ fun ColumnScope.ProductCatalogSection(
 @Composable
 fun AnimatedCatalogProductCard(
     prod: Product,
+    hasVariants: Boolean = false,
+    effectiveStock: Int = prod.stockQuantity,
+    variantCount: Int = 0,
     onAddToCart: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -4309,7 +6290,30 @@ fun AnimatedCatalogProductCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(text = "Stok: ${prod.stockQuantity}", fontSize = 10.sp, color = Color.Gray)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (hasVariants) "Stok: $effectiveStock ($variantCount Varian)" else "Stok: $effectiveStock",
+                        fontSize = 10.sp,
+                        color = Color.Gray
+                    )
+                    if (hasVariants) {
+                        Surface(
+                            color = Color(0xFFE0F2F1),
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
+                            Text(
+                                text = "Pilihan Rasa ($variantCount)",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF007A7E),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -4320,7 +6324,7 @@ fun AnimatedCatalogProductCard(
                         text = formatRupiah(prod.price),
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 13.sp,
-                        color = Color(0xFF00796B)
+                        color = Color(0xFF007A7E)
                     )
                     AnimatedContent(
                         targetState = showBadgeAnim,
@@ -4350,12 +6354,12 @@ fun AnimatedCatalogProductCard(
                                 modifier = Modifier
                                     .size(24.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF00796B)),
+                                    .background(Color(0xFF007A7E)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Tambah",
+                                    imageVector = if (hasVariants) Icons.Default.Tune else Icons.Default.Add,
+                                    contentDescription = if (hasVariants) "Pilih Rasa" else "Tambah",
                                     tint = Color.White,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -4405,6 +6409,9 @@ fun BillingScreen(viewModel: CashierViewModel) {
     val promos by viewModel.promos.collectAsStateWithLifecycle()
 
     val cart by viewModel.cart.collectAsStateWithLifecycle()
+    val orderCart by viewModel.orderCart.collectAsStateWithLifecycle()
+    val allVariants by viewModel.allVariants.collectAsStateWithLifecycle()
+    val allToppings by viewModel.allToppings.collectAsStateWithLifecycle()
     val cartItemDiscounts by viewModel.cartItemDiscounts.collectAsStateWithLifecycle()
     val selectedCustomer by viewModel.selectedCustomer.collectAsStateWithLifecycle()
     val manualCustomerName by viewModel.manualCustomerName.collectAsStateWithLifecycle()
@@ -4412,7 +6419,9 @@ fun BillingScreen(viewModel: CashierViewModel) {
     val paymentMethod by viewModel.paymentMethod.collectAsStateWithLifecycle()
     val paidAmount by viewModel.paidAmount.collectAsStateWithLifecycle()
     val isLoadingProducts by viewModel.isLoadingProducts.collectAsStateWithLifecycle()
+    val shiftState by viewModel.currentShiftState.collectAsStateWithLifecycle()
 
+    var customizingProduct by remember { mutableStateOf<Product?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCatId by remember { mutableStateOf<Int?>(null) }
     var showCheckoutSheet by remember { mutableStateOf(false) }
@@ -4451,9 +6460,11 @@ fun BillingScreen(viewModel: CashierViewModel) {
             val configuration = LocalConfiguration.current
             val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             if (!isLandscape) {
+                val isCartNotEmpty = orderCart.isNotEmpty() || cart.isNotEmpty()
+                val totalItemCount = if (orderCart.isNotEmpty()) orderCart.sumOf { it.quantity } else cart.values.sum()
                 // Cart Summary Bottom Bar with smooth slide and fade animations
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = cart.isNotEmpty(),
+                    visible = isCartNotEmpty,
                     enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                     exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
                 ) {
@@ -4473,7 +6484,7 @@ fun BillingScreen(viewModel: CashierViewModel) {
                     ) {
                         Column {
                             AnimatedContent(
-                                targetState = cart.values.sum(),
+                                targetState = totalItemCount,
                                 label = "cart_item_count",
                                 transitionSpec = {
                                     (slideInVertically { height -> height } + fadeIn()) togetherWith
@@ -4494,15 +6505,15 @@ fun BillingScreen(viewModel: CashierViewModel) {
                                     text = formatRupiah(total),
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 18.sp,
-                                    color = Color(0xFF00796B)
+                                    color = Color(0xFF007A7E)
                                 )
                             }
                         }
                         Button(
                             onClick = { showCheckoutSheet = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00796B)),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                             shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.height(44.dp).testTag("bayar_cart_button")
+                            modifier = Modifier.height(48.dp).testTag("bayar_cart_button")
                         ) {
                             Text("Bayar Sekarang", fontWeight = FontWeight.Bold)
                         }
@@ -4517,10 +6528,13 @@ fun BillingScreen(viewModel: CashierViewModel) {
         val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val context = LocalContext.current
 
-        val filteredProds = products.filter {
-            (selectedCatId == null || it.categoryId == selectedCatId) &&
-            (it.name.contains(searchQuery, ignoreCase = true) || it.sku.contains(searchQuery, ignoreCase = true)) &&
-            it.stockQuantity > 0 // only show with stock
+        val allVariantsState by viewModel.allVariants.collectAsStateWithLifecycle()
+        val filteredProds = products.filter { prod ->
+            val pVars = allVariantsState.filter { it.productId == prod.id }
+            val effectiveStock = if (pVars.isNotEmpty()) pVars.sumOf { it.stockQuantity } else prod.stockQuantity
+            (selectedCatId == null || prod.categoryId == selectedCatId) &&
+            (prod.name.contains(searchQuery, ignoreCase = true) || prod.sku.contains(searchQuery, ignoreCase = true)) &&
+            effectiveStock > 0 // only show with stock
         }
 
         Column(
@@ -4529,6 +6543,73 @@ fun BillingScreen(viewModel: CashierViewModel) {
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp)
         ) {
+            if (shiftState != ShiftState.OPEN_TODAY) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (shiftState == ShiftState.OVERDUE_NEED_CLOSE) Color(0xFFFFEBEE) else Color(0xFFFFF8E1)
+                    ),
+                    border = BorderStroke(1.5.dp, if (shiftState == ShiftState.OVERDUE_NEED_CLOSE) Color(0xFFE53935) else Color(0xFFFFB300)),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (shiftState == ShiftState.OVERDUE_NEED_CLOSE) Icons.Default.Warning else Icons.Default.Schedule,
+                            contentDescription = null,
+                            tint = if (shiftState == ShiftState.OVERDUE_NEED_CLOSE) Color(0xFFD32F2F) else Color(0xFFF57F17),
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (shiftState == ShiftState.OVERDUE_NEED_CLOSE) "⚠️ TRANSAKSI DIKUNCI (LUPA TUTUP HARI)" else "KASIR BELUM BUKA HARI INI",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = if (shiftState == ShiftState.OVERDUE_NEED_CLOSE) Color(0xFFC62828) else Color(0xFFBF360C)
+                            )
+                            Text(
+                                text = if (shiftState == ShiftState.OVERDUE_NEED_CLOSE)
+                                    "Wajib lakukan Tutup Hari & collection tanggal sebelumnya terlebih dahulu."
+                                else
+                                    "Wajib Buka Hari terlebih dahulu untuk melakukan transaksi.",
+                                fontSize = 11.sp,
+                                color = Color.DarkGray
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                if (shiftState == ShiftState.OVERDUE_NEED_CLOSE) {
+                                    viewModel.requestCloseDay(isOverdue = true)
+                                } else {
+                                    viewModel.requestOpenDay()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF007A7E),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (shiftState == ShiftState.OVERDUE_NEED_CLOSE) "Tutup Hari" else "Buka Hari",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
+            val isCartNotEmpty = orderCart.isNotEmpty() || cart.isNotEmpty()
+            val totalItemCount = if (orderCart.isNotEmpty()) orderCart.sumOf { it.quantity } else cart.values.sum()
+
             if (isLandscape) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -4554,7 +6635,7 @@ fun BillingScreen(viewModel: CashierViewModel) {
                                 .background(Color(0xFFE0F2F1).copy(alpha = 0.3f), RoundedCornerShape(12.dp))
                                 .padding(8.dp)
                         ) {
-                            if (cart.isEmpty()) {
+                            if (!isCartNotEmpty) {
                                 item {
                                     Box(
                                         modifier = Modifier.fillParentMaxSize(),
@@ -4572,6 +6653,10 @@ fun BillingScreen(viewModel: CashierViewModel) {
                                         }
                                     }
                                 }
+                            } else if (orderCart.isNotEmpty()) {
+                                items(orderCart, key = { it.id }) { item ->
+                                    OrderCartItemRow(item = item, viewModel = viewModel)
+                                }
                             } else {
                                 items(cart.entries.toList(), key = { it.key.id }) { entry ->
                                     CartItemRow(entry = entry, cartItemDiscounts = cartItemDiscounts, viewModel = viewModel)
@@ -4579,7 +6664,7 @@ fun BillingScreen(viewModel: CashierViewModel) {
                             }
                         }
 
-                        if (cart.isNotEmpty()) {
+                        if (isCartNotEmpty) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Card(
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
@@ -4594,19 +6679,19 @@ fun BillingScreen(viewModel: CashierViewModel) {
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column {
-                                        Text(text = "Total (${cart.values.sum()} Item)", fontSize = 11.sp, color = Color.Gray)
+                                        Text(text = "Total ($totalItemCount Item)", fontSize = 11.sp, color = Color.Gray)
                                         Text(
                                             text = formatRupiah(viewModel.getCartTotal()),
                                             fontWeight = FontWeight.ExtraBold,
                                             fontSize = 16.sp,
-                                            color = Color(0xFF00796B)
+                                            color = Color(0xFF007A7E)
                                         )
                                     }
                                     Button(
                                         onClick = { showCheckoutSheet = true },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00796B)),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.height(36.dp).testTag("bayar_cart_button_landscape")
+                                        modifier = Modifier.height(48.dp).testTag("bayar_cart_button_landscape")
                                     ) {
                                         Text("Bayar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     }
@@ -4640,14 +6725,22 @@ fun BillingScreen(viewModel: CashierViewModel) {
                             filteredProds = filteredProds,
                             viewModel = viewModel,
                             isLandscape = true,
-                            context = context
+                            context = context,
+                            onProductClick = { prod ->
+                                val hasVariants = allVariants.any { it.productId == prod.id }
+                                if (hasVariants || allToppings.isNotEmpty()) {
+                                    customizingProduct = prod
+                                } else {
+                                    viewModel.addToCart(prod)
+                                }
+                            }
                         )
                     }
                 }
             } else {
                 // Portrait mode: Cart is at top (if not empty), catalog is below it
                 AnimatedVisibility(
-                    visible = cart.isNotEmpty(),
+                    visible = isCartNotEmpty,
                     enter = fadeIn() + expandVertically(),
                     exit = fadeOut() + shrinkVertically()
                 ) {
@@ -4662,12 +6755,18 @@ fun BillingScreen(viewModel: CashierViewModel) {
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 200.dp)
+                                .heightIn(max = 220.dp)
                                 .background(Color(0xFFE0F2F1).copy(alpha = 0.3f), RoundedCornerShape(12.dp))
                                 .padding(8.dp)
                         ) {
-                            items(cart.entries.toList(), key = { it.key.id }) { entry ->
-                                CartItemRow(entry = entry, cartItemDiscounts = cartItemDiscounts, viewModel = viewModel)
+                            if (orderCart.isNotEmpty()) {
+                                items(orderCart, key = { it.id }) { item ->
+                                    OrderCartItemRow(item = item, viewModel = viewModel)
+                                }
+                            } else {
+                                items(cart.entries.toList(), key = { it.key.id }) { entry ->
+                                    CartItemRow(entry = entry, cartItemDiscounts = cartItemDiscounts, viewModel = viewModel)
+                                }
                             }
                         }
                     }
@@ -4694,10 +6793,40 @@ fun BillingScreen(viewModel: CashierViewModel) {
                     filteredProds = filteredProds,
                     viewModel = viewModel,
                     isLandscape = false,
-                    context = context
+                    context = context,
+                    onProductClick = { prod ->
+                        val hasVariants = allVariants.any { it.productId == prod.id }
+                        if (hasVariants || allToppings.isNotEmpty()) {
+                            customizingProduct = prod
+                        } else {
+                            viewModel.addToCart(prod)
+                        }
+                    }
                 )
             }
         }
+    }
+
+    val custProd = customizingProduct
+    if (custProd != null) {
+        val prodToCustomize = custProd
+        val variantsForProd = allVariants.filter { it.productId == prodToCustomize.id }
+        ProductCustomizerDialog(
+            product = prodToCustomize,
+            variants = variantsForProd,
+            toppings = allToppings,
+            onDismiss = { customizingProduct = null },
+            onConfirm = { variant, selectedToppings, notes, qty ->
+                viewModel.addOrderToCart(
+                    product = prodToCustomize,
+                    variant = variant,
+                    toppings = selectedToppings,
+                    notes = notes,
+                    quantity = qty
+                )
+                customizingProduct = null
+            }
+        )
     }
 
     // CHECKOUT BOTTOM DIALOG SHEET
@@ -4779,18 +6908,26 @@ fun BillingScreen(viewModel: CashierViewModel) {
                         listOf("CASH", "QRIS", "PIUTANG").forEach { method ->
                             Card(
                                 onClick = { viewModel.setPaymentMethod(method) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp),
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (paymentMethod == method) Color(0xFFE0F2F1) else Color(0xFFF5F5F5)
                                 ),
                                 border = BorderStroke(
-                                    width = 1.dp,
-                                    color = if (paymentMethod == method) Color(0xFF00796B) else Color.Transparent
+                                    width = if (paymentMethod == method) 1.5.dp else 1.dp,
+                                    color = if (paymentMethod == method) Color(0xFF007A7E) else Color.Transparent
                                 ),
-                                shape = RoundedCornerShape(8.dp)
+                                shape = RoundedCornerShape(10.dp)
                             ) {
-                                Box(modifier = Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
-                                    Text(text = method, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (paymentMethod == method) Color(0xFF00796B) else Color.DarkGray)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(text = method, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (paymentMethod == method) Color(0xFF007A7E) else Color.DarkGray)
                                 }
                             }
                         }
@@ -4800,30 +6937,55 @@ fun BillingScreen(viewModel: CashierViewModel) {
                     if (paymentMethod == "CASH") {
                         OutlinedTextField(
                             value = paidAmount,
-                            onValueChange = { viewModel.setPaidAmount(it) },
+                            onValueChange = { viewModel.setPaidAmount(it.filter { ch -> ch.isDigit() }) },
                             label = { Text("Jumlah Bayar") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(8.dp),
-                            placeholder = { Text("Masukkan nominal bayar...") }
+                            shape = RoundedCornerShape(10.dp),
+                            placeholder = { Text("Masukkan nominal bayar...") },
+                            trailingIcon = {
+                                if (paidAmount.isNotEmpty()) {
+                                    IconButton(onClick = { viewModel.setPaidAmount("") }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Kosongkan nominal", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
                         )
 
-                        // Quick cash chips
-                        val grandTotal = viewModel.getCartTotal()
+                        // Quick cash chips (scrollable, accessible 48dp touch targets)
+                        val grandTotal = viewModel.getCartTotal().toInt()
+                        val quickOptions = remember(grandTotal) {
+                            val list = mutableListOf<Pair<String, Int>>()
+                            if (grandTotal > 0) list.add("Uang Pas" to grandTotal)
+                            listOf(10000, 20000, 50000, 100000).forEach { denom ->
+                                if (denom != grandTotal) list.add(formatRupiah(denom.toDouble()) to denom)
+                            }
+                            list
+                        }
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf(grandTotal.toInt(), 10000, 20000, 50000, 100000).forEach { cash ->
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0xFFEEEEEE))
-                                        .clickable { viewModel.setPaidAmount(cash.toString()) }
-                                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                                ) {
-                                    Text(text = formatRupiah(cash.toDouble()), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                }
+                            quickOptions.forEach { (label, cash) ->
+                                val isSelected = paidAmount.toIntOrNull() == cash
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { viewModel.setPaidAmount(cash.toString()) },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    },
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color(0xFFE0F2F1),
+                                        selectedLabelColor = Color(0xFF004D40)
+                                    )
+                                )
                             }
                         }
                     }
@@ -4831,11 +6993,12 @@ fun BillingScreen(viewModel: CashierViewModel) {
                     // 3. Promo & Diskon (10% - 50%)
                     Text("Promo / Diskon Transaksi", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
                     val activePromos = promos.filter { it.isActive }
-                    if (selectedPromo != null) {
+                    val selPromo = selectedPromo
+                    if (selPromo != null) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = Color(0xFFE0F2F1),
-                            border = BorderStroke(1.dp, Color(0xFF00796B)),
+                            border = BorderStroke(1.dp, Color(0xFF007A7E)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -4852,26 +7015,26 @@ fun BillingScreen(viewModel: CashierViewModel) {
                                     Icon(
                                         imageVector = Icons.Default.LocalOffer,
                                         contentDescription = null,
-                                        tint = Color(0xFF00796B),
+                                        tint = Color(0xFF007A7E),
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column {
                                         Text(
-                                            text = selectedPromo!!.name,
+                                            text = selPromo.name,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp,
                                             color = Color(0xFF004D40)
                                         )
-                                        val discText = if (selectedPromo!!.discountPercent > 0.0) {
-                                            "Diskon ${selectedPromo!!.discountPercent.toInt()}% (${if (selectedPromo!!.applyScope == "SELECTED") "Produk Pilihan" else "Semua Produk"})"
+                                        val discText = if (selPromo.discountPercent > 0.0) {
+                                            "Diskon ${selPromo.discountPercent.toInt()}% (${if (selPromo.applyScope == "SELECTED") "Produk Pilihan" else "Semua Produk"})"
                                         } else {
-                                            "Potongan ${formatRupiah(selectedPromo!!.value)}"
+                                            "Potongan ${formatRupiah(selPromo.value)}"
                                         }
                                         Text(
                                             text = discText,
                                             fontSize = 11.sp,
-                                            color = Color(0xFF00796B)
+                                            color = Color(0xFF007A7E)
                                         )
                                     }
                                 }
@@ -4880,13 +7043,12 @@ fun BillingScreen(viewModel: CashierViewModel) {
                                         onClick = { showPromoSelectionDialog = true },
                                         contentPadding = PaddingValues(horizontal = 6.dp)
                                     ) {
-                                        Text("Ganti", fontSize = 11.sp, color = Color(0xFF00796B), fontWeight = FontWeight.Bold)
+                                        Text("Ganti", fontSize = 11.sp, color = Color(0xFF007A7E), fontWeight = FontWeight.Bold)
                                     }
                                     IconButton(
-                                        onClick = { viewModel.selectPromo(null) },
-                                        modifier = Modifier.size(24.dp)
+                                        onClick = { viewModel.selectPromo(null) }
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Hapus", tint = Color.Red, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.Close, contentDescription = "Hapus promo", tint = Color.Red, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -4897,7 +7059,7 @@ fun BillingScreen(viewModel: CashierViewModel) {
                                 onClick = { showPromoSelectionDialog = true },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF00796B))
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF007A7E))
                             ) {
                                 Icon(Icons.Default.LocalOffer, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -4953,12 +7115,21 @@ fun BillingScreen(viewModel: CashierViewModel) {
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Total Akhir", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text(formatRupiah(totalAkhir), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF00796B))
+                            Text(formatRupiah(totalAkhir), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF007A7E))
                         }
                         if (paymentMethod == "CASH" && paidAmount.isNotBlank()) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Kembalian", fontSize = 12.sp, color = Color.Gray)
-                                Text(formatRupiah(viewModel.getChangeAmount()), fontSize = 12.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
+                            val paidVal = paidAmount.toDoubleOrNull() ?: 0.0
+                            val shortfall = totalAkhir - paidVal
+                            if (shortfall > 0.0) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Kurang Bayar", fontSize = 12.sp, color = Color(0xFFC62828), fontWeight = FontWeight.SemiBold)
+                                    Text(formatRupiah(shortfall), fontSize = 12.sp, color = Color(0xFFC62828), fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Kembalian", fontSize = 12.sp, color = Color.Gray)
+                                    Text(formatRupiah(viewModel.getChangeAmount()), fontSize = 12.sp, color = Color(0xFF007A7E), fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -4982,7 +7153,7 @@ fun BillingScreen(viewModel: CashierViewModel) {
                             .fillMaxWidth()
                             .height(48.dp)
                             .testTag("submit_checkout_button"),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00796B)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                         shape = RoundedCornerShape(24.dp)
                     ) {
                         if (isProcessingCheckout) {
@@ -5016,7 +7187,9 @@ fun BillingScreen(viewModel: CashierViewModel) {
             onScanResult = { scannedCode ->
                 val matchedProd = products.find { it.sku == scannedCode }
                 if (matchedProd != null) {
-                    if (matchedProd.stockQuantity > 0) {
+                    val pVars = viewModel.allVariants.value.filter { it.productId == matchedProd.id }
+                    val effectiveStock = if (pVars.isNotEmpty()) pVars.sumOf { it.stockQuantity } else matchedProd.stockQuantity
+                    if (effectiveStock > 0) {
                         viewModel.addToCart(matchedProd)
                         Toast.makeText(context, "${matchedProd.name} ditambahkan ke keranjang", Toast.LENGTH_SHORT).show()
                     } else {
@@ -5152,7 +7325,7 @@ fun TransactionSuccessScreen(viewModel: CashierViewModel) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                         shape = RoundedCornerShape(24.dp)
                     ) {
                         Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -5307,14 +7480,23 @@ fun WarkopediaReceiptCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 val sub = items.sumOf { it.price * it.quantity }
+                val discountAmount = (sub - totalAmount).coerceAtLeast(0.0)
+
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Subtotal", fontSize = 12.sp, color = Color.Gray)
                     Text(formatRupiah(sub), fontSize = 12.sp)
                 }
 
+                if (discountAmount > 0.0) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Diskon / Potongan", fontSize = 12.sp, color = Color(0xFFD81B60), fontWeight = FontWeight.SemiBold)
+                        Text("-${formatRupiah(discountAmount)}", fontSize = 12.sp, color = Color(0xFFD81B60), fontWeight = FontWeight.Bold)
+                    }
+                }
+
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Total Akhir", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text(formatRupiah(totalAmount), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF00796B))
+                    Text(formatRupiah(totalAmount), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF007A7E))
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -5350,8 +7532,9 @@ fun WarkopediaReceiptCard(
 }
 
 // ----------------------------------------------------
-// 10. TRANSACTION HISTORY SCREEN (Screenshot 3)
+// 10. TRANSACTION HISTORY SCREEN
 // ----------------------------------------------------
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransactionHistoryScreen(viewModel: CashierViewModel) {
     val context = LocalContext.current
@@ -5362,10 +7545,78 @@ fun TransactionHistoryScreen(viewModel: CashierViewModel) {
     var searchQuery by remember { mutableStateOf("") }
     var showDetailDialog by remember { mutableStateOf(false) }
 
+    // Date Filtering States: null = ALL, otherwise millis representing start of day
+    var selectedDateMillis by remember { mutableStateOf<Long?>(null) }
+    var selectedDateLabel by remember { mutableStateOf("Semua Tanggal") }
+    var selectedPaymentStatusFilter by remember { mutableStateOf("SEMUA") }
+    var selectedPaymentMethodFilter by remember { mutableStateOf("SEMUA") }
+
+    val idLocale = Locale("id", "ID")
+    val dateFormatTitle = remember { SimpleDateFormat("EEEE, dd MMMM yyyy", idLocale) }
+    val dateFormatShort = remember { SimpleDateFormat("dd/MM/yyyy", idLocale) }
+
+    fun openDatePicker(currentMillis: Long = System.currentTimeMillis()) {
+        val cal = Calendar.getInstance().apply { timeInMillis = currentMillis }
+        val dpd = android.app.DatePickerDialog(
+            context,
+            { _, year, month, dayOfMonth ->
+                val selectedCal = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, year)
+                    set(Calendar.MONTH, month)
+                    set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                selectedDateMillis = selectedCal.timeInMillis
+                selectedDateLabel = dateFormatShort.format(Date(selectedCal.timeInMillis))
+            },
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH),
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+        dpd.show()
+    }
+
+    // Filter transactions by date, search query, status, and method
+    val filteredList = remember(txs, searchQuery, selectedDateMillis, selectedPaymentStatusFilter, selectedPaymentMethodFilter) {
+        txs.filter { tx ->
+            val matchesQuery = tx.id.contains(searchQuery, ignoreCase = true) ||
+                    tx.customerName.contains(searchQuery, ignoreCase = true)
+
+            val dateMillis = selectedDateMillis
+            val matchesDate = if (dateMillis != null) {
+                val startOfDay = dateMillis
+                val endOfDay = startOfDay + (24 * 60 * 60 * 1000L)
+                tx.timestamp in startOfDay until endOfDay
+            } else true
+
+            val matchesStatus = when (selectedPaymentStatusFilter) {
+                "LUNAS" -> tx.paymentStatus == "LUNAS"
+                "PIUTANG" -> tx.paymentStatus != "LUNAS"
+                else -> true
+            }
+
+            val matchesMethod = when (selectedPaymentMethodFilter) {
+                "SEMUA" -> true
+                else -> tx.paymentMethod.equals(selectedPaymentMethodFilter, ignoreCase = true)
+            }
+
+            matchesQuery && matchesDate && matchesStatus && matchesMethod
+        }
+    }
+
+    val totalAmountFiltered = remember(filteredList) {
+        filteredList.sumOf { it.totalAmount }
+    }
+
     Scaffold(
         containerColor = Color.Transparent,
-        topBar = { OptTopBar(title = "Riwayat Transaksi", onBack = { viewModel.navigateBack() }) },
-        contentWindowInsets = WindowInsets.safeDrawing
+        topBar = { OptTopBar(title = "Riwayat & Cetak Transaksi", onBack = { viewModel.navigateBack() }) },
+        contentWindowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        )
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -5373,62 +7624,341 @@ fun TransactionHistoryScreen(viewModel: CashierViewModel) {
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp)
         ) {
-            // Quick Print Daily Report Button
-            Button(
-                onClick = { viewModel.printDailyReport(context) },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Cetak Laporan Penjualan Hari Ini di Printer", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            }
-
-            // Search Input (Screenshot 3)
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Cari No. Transaksi / Pelanggan") },
-                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                shape = RoundedCornerShape(12.dp)
-            )
-
-            // Tabs / Filters guide (Screenshot 3)
+            // DATE SELECTION CHIPS
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(top = 8.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                FilterChip(selected = true, onClick = {}, label = { Text("Semua") })
-                FilterChip(selected = false, onClick = {}, label = { Text("Metode Pembayaran") })
-                FilterChip(selected = false, onClick = {}, label = { Text("Tipe Pembayaran") })
+                // Semua Tanggal Chip
+                FilterChip(
+                    selected = selectedDateMillis == null,
+                    onClick = {
+                        selectedDateMillis = null
+                        selectedDateLabel = "Semua Tanggal"
+                    },
+                    label = { Text("Semua Tanggal", fontSize = 12.sp) },
+                    leadingIcon = if (selectedDateMillis == null) {
+                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                    } else null
+                )
+
+                // Hari Ini Chip
+                val todayStart = remember {
+                    Calendar.getInstance().apply {
+                        set(Calendar.HOUR_OF_DAY, 0)
+                        set(Calendar.MINUTE, 0)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }.timeInMillis
+                }
+                FilterChip(
+                    selected = selectedDateMillis == todayStart,
+                    onClick = {
+                        selectedDateMillis = todayStart
+                        selectedDateLabel = "Hari Ini"
+                    },
+                    label = { Text("Hari Ini", fontSize = 12.sp) },
+                    leadingIcon = { Icon(Icons.Default.Today, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                )
+
+                // Kemarin Chip
+                val yesterdayStart = remember {
+                    Calendar.getInstance().apply {
+                        add(Calendar.DAY_OF_MONTH, -1)
+                        set(Calendar.HOUR_OF_DAY, 0)
+                        set(Calendar.MINUTE, 0)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }.timeInMillis
+                }
+                FilterChip(
+                    selected = selectedDateMillis == yesterdayStart,
+                    onClick = {
+                        selectedDateMillis = yesterdayStart
+                        selectedDateLabel = "Kemarin"
+                    },
+                    label = { Text("Kemarin", fontSize = 12.sp) },
+                    leadingIcon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                )
+
+                // Pilih Tanggal Custom Chip
+                val isCustomDate = selectedDateMillis != null && selectedDateMillis != todayStart && selectedDateMillis != yesterdayStart
+                FilterChip(
+                    selected = isCustomDate,
+                    onClick = { openDatePicker(selectedDateMillis ?: System.currentTimeMillis()) },
+                    label = {
+                        Text(
+                            if (isCustomDate) "📅 $selectedDateLabel" else "Pilih Tanggal...",
+                            fontSize = 12.sp,
+                            fontWeight = if (isCustomDate) FontWeight.Bold else FontWeight.Normal
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                )
             }
 
-            val filteredList = txs.filter {
-                it.id.contains(searchQuery, ignoreCase = true) || it.customerName.contains(searchQuery, ignoreCase = true)
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // DATE SUMMARY & PRINT DAILY REPORT CARD
+            if (selectedDateMillis != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE0F2F1)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.CalendarToday, contentDescription = null, tint = Color(0xFF004D40), modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = dateFormatTitle.format(Date(selectedDateMillis!!)),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = Color(0xFF004D40)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    selectedDateMillis = null
+                                    selectedDateLabel = "Semua Tanggal"
+                                },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Hapus filter tanggal", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                            }
+                        }
+
+                        Text(
+                            text = "${filteredList.size} Transaksi ditemukan  •  Total: ${formatRupiah(totalAmountFiltered)}",
+                            fontSize = 12.sp,
+                            color = Color(0xFF007A7E),
+                            fontWeight = FontWeight.SemiBold
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Button(
+                            onClick = { viewModel.printDailyReport(context, selectedDateMillis!!) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Cetak Rekap Penjualan Tanggal Ini di Printer", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
+            } else {
+                // Quick Print Report for Today when all dates selected
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { viewModel.printDailyReport(context) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Cetak Rekap Hari Ini", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    OutlinedButton(
+                        onClick = { openDatePicker() },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(imageVector = Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Pilih Tanggal Cetak", fontSize = 12.sp)
+                    }
+                }
+            }
+
+            // Search Input
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Cari No. Transaksi / Nama Pelanggan") },
+                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null) },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Clear, contentDescription = "Hapus pencarian")
+                        }
+                    }
+                } else null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                shape = RoundedCornerShape(12.dp),
+                singleLine = true
+            )
+
+            // Secondary Filter Dropdowns: Status & Metode
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Status Filter Dropdown
+                var statusDropdownExpanded by remember { mutableStateOf(false) }
+                val currentStatusLabel = when (selectedPaymentStatusFilter) {
+                    "LUNAS" -> "Lunas"
+                    "PIUTANG" -> "Piutang / DP"
+                    else -> "Semua Status"
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { statusDropdownExpanded = true },
+                        modifier = Modifier.fillMaxWidth().height(38.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFFF5F5F5), contentColor = Color(0xFF1D1B20)),
+                        border = BorderStroke(1.dp, Color(0xFFBDBDBD))
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(currentStatusLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = statusDropdownExpanded,
+                        onDismissRequest = { statusDropdownExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Semua Status", fontSize = 12.sp) },
+                            onClick = {
+                                selectedPaymentStatusFilter = "SEMUA"
+                                statusDropdownExpanded = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Lunas", fontSize = 12.sp) },
+                            onClick = {
+                                selectedPaymentStatusFilter = "LUNAS"
+                                statusDropdownExpanded = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Piutang / DP", fontSize = 12.sp) },
+                            onClick = {
+                                selectedPaymentStatusFilter = "PIUTANG"
+                                statusDropdownExpanded = false
+                            }
+                        )
+                    }
+                }
+
+                // Method Filter Dropdown
+                var methodDropdownExpanded by remember { mutableStateOf(false) }
+                val currentMethodLabel = when (selectedPaymentMethodFilter) {
+                    "CASH" -> "CASH"
+                    "QRIS" -> "QRIS"
+                    "TRANSFER" -> "TRANSFER"
+                    else -> "Semua Metode"
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { methodDropdownExpanded = true },
+                        modifier = Modifier.fillMaxWidth().height(38.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFFF5F5F5), contentColor = Color(0xFF1D1B20)),
+                        border = BorderStroke(1.dp, Color(0xFFBDBDBD))
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(currentMethodLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = methodDropdownExpanded,
+                        onDismissRequest = { methodDropdownExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Semua Metode", fontSize = 12.sp) },
+                            onClick = {
+                                selectedPaymentMethodFilter = "SEMUA"
+                                methodDropdownExpanded = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("CASH", fontSize = 12.sp) },
+                            onClick = {
+                                selectedPaymentMethodFilter = "CASH"
+                                methodDropdownExpanded = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("QRIS", fontSize = 12.sp) },
+                            onClick = {
+                                selectedPaymentMethodFilter = "QRIS"
+                                methodDropdownExpanded = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("TRANSFER", fontSize = 12.sp) },
+                            onClick = {
+                                selectedPaymentMethodFilter = "TRANSFER"
+                                methodDropdownExpanded = false
+                            }
+                        )
+                    }
+                }
             }
 
             if (filteredList.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Riwayat kosong / tidak ditemukan.", color = Color.Gray)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 40.dp),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(56.dp), tint = Color.LightGray)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("Tidak ada transaksi pada filter / tanggal ini.", color = Color.Gray, fontSize = 14.sp)
+                    }
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 32.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(
+                        bottom = 112.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    )
                 ) {
-                    items(filteredList) { tx ->
+                    items(filteredList, key = { it.id }) { tx ->
                         val isPaid = tx.paymentStatus == "LUNAS"
-                        val isPiutang = tx.paymentStatus == "PIUTANG"
 
                         Card(
                             onClick = {
@@ -5438,17 +7968,17 @@ fun TransactionHistoryScreen(viewModel: CashierViewModel) {
                             modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = Color.White),
                             shape = RoundedCornerShape(16.dp),
-                            elevation = CardDefaults.cardElevation(1.dp)
+                            elevation = CardDefaults.cardElevation(2.dp)
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
+                            Column(modifier = Modifier.padding(14.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(text = tx.id, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    
-                                    // Status Badge (LUNAS, DP/SEBAGIAN, PIUTANG)
+
+                                    // Status Badge (LUNAS, DP, PIUTANG)
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(4.dp))
@@ -5459,11 +7989,11 @@ fun TransactionHistoryScreen(viewModel: CashierViewModel) {
                                                     else -> Color(0xFFFFEBEE)
                                                 }
                                             )
-                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
                                         Text(
                                             text = tx.paymentStatus,
-                                            fontSize = 9.sp,
+                                            fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = when (tx.paymentStatus) {
                                                 "LUNAS" -> Color(0xFF2E7D32)
@@ -5481,28 +8011,28 @@ fun TransactionHistoryScreen(viewModel: CashierViewModel) {
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(imageVector = Icons.Default.CalendarToday, contentDescription = null, size12Modifier(), tint = Color(0xFF007A7E))
+                                            Icon(imageVector = Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFF007A7E))
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(text = formatDateTime(tx.timestamp), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF007A7E))
                                         }
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(imageVector = Icons.Default.Person, contentDescription = null, size12Modifier(), tint = Color(0xFF007A7E))
+                                            Icon(imageVector = Icons.Default.Person, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color.DarkGray)
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(text = tx.customerName, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF111D1D))
                                         }
                                     }
 
                                     Column(horizontalAlignment = Alignment.End) {
-                                        Text(text = "Total", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007A7E))
-                                        Text(text = formatRupiah(tx.totalAmount), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF00796B))
+                                        Text(text = "Total Transaksi", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = Color.Gray)
+                                        Text(text = formatRupiah(tx.totalAmount), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF007A7E))
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(4.dp))
                                                 .background(Color(0xFFE0F2F1))
-                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
                                             Text(text = tx.paymentMethod, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF004D40))
                                         }
@@ -5511,21 +8041,62 @@ fun TransactionHistoryScreen(viewModel: CashierViewModel) {
 
                                 // Warning text for debts
                                 if (!isPaid) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Divider(color = Color.LightGray.copy(alpha = 0.5f))
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "Terlambat! (Jatuh tempo: ${tx.dueDateTimestamp?.let { formatDateTime(it) } ?: "Segera"})",
-                                        fontSize = 11.sp,
-                                        color = Color(0xFFC62828),
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Sisa Hutang: ${formatRupiah(tx.remainingDebt)}",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.Red
-                                    )
+                                    HorizontalDivider(color = Color.LightGray.copy(alpha = 0.4f))
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Jatuh tempo: ${tx.dueDateTimestamp?.let { formatDateTime(it) } ?: "Segera"}",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFFC62828),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = "Sisa: ${formatRupiah(tx.remainingDebt)}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.Red
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+                                HorizontalDivider(color = Color.LightGray.copy(alpha = 0.3f))
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                // Quick Action Row: Cetak Ulang & Rincian
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            viewModel.selectTransactionDetail(tx)
+                                            showDetailDialog = true
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Lihat Rincian", fontSize = 12.sp, color = Color.DarkGray)
+                                    }
+
+                                    Spacer(modifier = Modifier.width(6.dp))
+
+                                    Button(
+                                        onClick = {
+                                            viewModel.reprintTransaction(tx, context)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Cetak Ulang Struk", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -5536,8 +8107,9 @@ fun TransactionHistoryScreen(viewModel: CashierViewModel) {
     }
 
     // Detail Receipt Dialog with payment settlement
-    if (showDetailDialog && activeTxDetail != null) {
-        val detail = activeTxDetail!!
+    val detailTx = activeTxDetail
+    if (showDetailDialog && detailTx != null) {
+        val detail = detailTx
         Dialog(onDismissRequest = { showDetailDialog = false }) {
             Card(
                 modifier = Modifier
@@ -5590,7 +8162,7 @@ fun TransactionHistoryScreen(viewModel: CashierViewModel) {
                                 .fillMaxWidth()
                                 .height(44.dp)
                                 .testTag("lunas_settle_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
                         ) {
                             Text("Bayar Pelunasan (Lunas)", fontWeight = FontWeight.Bold)
                         }
@@ -5605,12 +8177,12 @@ fun TransactionHistoryScreen(viewModel: CashierViewModel) {
                                 viewModel.printReceipt(detail, activeItems, context)
                             },
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0)),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Cetak Struk")
+                            Text("Cetak Ulang Struk", fontWeight = FontWeight.Bold)
                         }
 
                         OutlinedButton(
@@ -5637,7 +8209,148 @@ fun LaporanScreen(viewModel: CashierViewModel) {
     val context = LocalContext.current
     val txs by viewModel.transactions.collectAsStateWithLifecycle()
     val expenses by viewModel.expenses.collectAsStateWithLifecycle()
+    val categories by viewModel.categories.collectAsStateWithLifecycle()
+    val products by viewModel.products.collectAsStateWithLifecycle()
+    val allTxItems by viewModel.allTransactionItems.collectAsStateWithLifecycle()
     val isLoadingReports by viewModel.isLoadingReports.collectAsStateWithLifecycle()
+
+    var selectedPeriod by remember { mutableStateOf(LaporanPeriod.HARI_INI) }
+
+    val (periodStart, periodEnd) = remember(selectedPeriod) {
+        val cal = Calendar.getInstance()
+        when (selectedPeriod) {
+            LaporanPeriod.HARI_INI -> {
+                cal.set(Calendar.HOUR_OF_DAY, 0)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                val start = cal.timeInMillis
+                val end = start + (24 * 60 * 60 * 1000L) - 1
+                Pair(start, end)
+            }
+            LaporanPeriod.MINGGU_INI -> {
+                cal.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+                cal.set(Calendar.HOUR_OF_DAY, 0)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                val start = cal.timeInMillis
+                val end = start + (7 * 24 * 60 * 60 * 1000L) - 1
+                Pair(start, end)
+            }
+            LaporanPeriod.BULAN_INI -> {
+                cal.set(Calendar.DAY_OF_MONTH, 1)
+                cal.set(Calendar.HOUR_OF_DAY, 0)
+                cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0)
+                cal.set(Calendar.MILLISECOND, 0)
+                val start = cal.timeInMillis
+                val nextMonthCal = Calendar.getInstance().apply {
+                    timeInMillis = start
+                    add(Calendar.MONTH, 1)
+                }
+                val end = nextMonthCal.timeInMillis - 1
+                Pair(start, end)
+            }
+        }
+    }
+
+    val periodTxs = remember(txs, periodStart, periodEnd) {
+        txs.filter { it.timestamp in periodStart..periodEnd && (it.paymentStatus == "LUNAS" || it.paymentStatus == "DP") }
+    }
+    val periodSales = remember(periodTxs) { periodTxs.sumOf { it.totalAmount } }
+    val periodTxCount = remember(periodTxs) { periodTxs.size }
+
+    val (chartPoints, chartLabels) = remember(selectedPeriod, periodTxs, periodStart, periodEnd) {
+        when (selectedPeriod) {
+            LaporanPeriod.HARI_INI -> {
+                val intervals = 4
+                val duration = (periodEnd - periodStart + 1) / intervals
+                val pts = mutableListOf<Double>()
+                for (i in 0..intervals) {
+                    val mTime = periodStart + (i * duration)
+                    val sum = periodTxs.filter { it.timestamp <= mTime }.sumOf { it.totalAmount }
+                    pts.add(sum)
+                }
+                val lbls = listOf("06:00", "12:00", "18:00", "24:00")
+                Pair(pts, lbls)
+            }
+            LaporanPeriod.MINGGU_INI -> {
+                val dayDuration = 24 * 60 * 60 * 1000L
+                val pts = mutableListOf<Double>()
+                for (i in 0..6) {
+                    val dStart = periodStart + (i * dayDuration)
+                    val dEnd = dStart + dayDuration - 1
+                    val sum = periodTxs.filter { it.timestamp in dStart..dEnd }.sumOf { it.totalAmount }
+                    pts.add(sum)
+                }
+                val lbls = listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
+                Pair(pts, lbls)
+            }
+            LaporanPeriod.BULAN_INI -> {
+                val wDuration = (periodEnd - periodStart + 1) / 4
+                val pts = mutableListOf<Double>()
+                for (i in 0..3) {
+                    val wStart = periodStart + (i * wDuration)
+                    val wEnd = wStart + wDuration - 1
+                    val sum = periodTxs.filter { it.timestamp in wStart..wEnd }.sumOf { it.totalAmount }
+                    pts.add(sum)
+                }
+                val lbls = listOf("Mgg 1", "Mgg 2", "Mgg 3", "Mgg 4")
+                Pair(pts, lbls)
+            }
+        }
+    }
+
+    val categorySalesList = remember(periodTxs, allTxItems, products, categories) {
+        val validTxIds = periodTxs.map { it.id }.toSet()
+        val periodItems = allTxItems.filter { it.transactionId in validTxIds }
+
+        val prodCatMap = mutableMapOf<Int, String>()
+        val catIdToName = categories.associate { it.id to it.name }
+        products.forEach { p ->
+            prodCatMap[p.id] = catIdToName[p.categoryId] ?: "Umum"
+        }
+
+        val catSalesMap = mutableMapOf<String, Double>()
+        periodItems.forEach { item ->
+            val catName = prodCatMap[item.productId]
+                ?: products.find { it.name.equals(item.productName, ignoreCase = true) }?.let { catIdToName[it.categoryId] }
+                ?: "Umum"
+            catSalesMap[catName] = (catSalesMap[catName] ?: 0.0) + (item.quantity * item.price)
+        }
+
+        val baseCategories = if (categories.isNotEmpty()) {
+            categories.map { it.name }
+        } else {
+            listOf("Minuman & Kopi", "Makanan", "Snack")
+        }
+
+        val allCategoryNames = (baseCategories + catSalesMap.keys).distinct()
+        val totalCategoryAmount = catSalesMap.values.sum()
+
+        val colorPalette = listOf(
+            Color(0xFF007A7E), // Teal Primary
+            Color(0xFF004D40), // Teal Tertiary (Dark)
+            Color(0xFF26A69A), // Teal Accent
+            Color(0xFF00897B), // Teal Medium
+            Color(0xFF4DB6AC), // Teal Soft
+            Color(0xFF80CBC4)  // Teal Light
+        )
+
+        allCategoryNames.mapIndexed { index, name ->
+            val sales = catSalesMap[name] ?: 0.0
+            val pct = if (totalCategoryAmount > 0.0) {
+                ((sales / totalCategoryAmount) * 100).roundToInt()
+            } else 0
+            CategorySalesPresentation(
+                categoryName = name,
+                totalAmount = sales,
+                percentage = pct,
+                barColor = colorPalette[index % colorPalette.size]
+            )
+        }.sortedByDescending { it.percentage }
+    }
 
     val totalSales = txs.filter { it.paymentStatus == "LUNAS" }.sumOf { it.totalAmount }
     val totalExpenses = expenses.sumOf { it.amount }
@@ -5646,7 +8359,9 @@ fun LaporanScreen(viewModel: CashierViewModel) {
     Scaffold(
         containerColor = Color.Transparent,
         topBar = { OptTopBar(title = "Laporan Penjualan", onBack = { viewModel.navigateBack() }) },
-        contentWindowInsets = WindowInsets.safeDrawing
+        contentWindowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        )
     ) { innerPadding ->
         if (isLoadingReports) {
             Box(modifier = Modifier.padding(innerPadding)) {
@@ -5660,6 +8375,239 @@ fun LaporanScreen(viewModel: CashierViewModel) {
                     .padding(horizontal = 16.dp)
                     .verticalScroll(rememberScrollState())
             ) {
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Filter Period Pills: Hari Ini, Minggu Ini, Bulan Ini
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(
+                        LaporanPeriod.HARI_INI to "Hari Ini",
+                        LaporanPeriod.MINGGU_INI to "Minggu Ini",
+                        LaporanPeriod.BULAN_INI to "Bulan Ini"
+                    ).forEach { (period, label) ->
+                        val isSelected = selectedPeriod == period
+                        val bgColor = if (isSelected) Color(0xFF007A7E) else Color.White
+                        val textColor = if (isSelected) Color.White else Color(0xFF007A7E)
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(bgColor)
+                                .clickable { selectedPeriod = period }
+                                .padding(horizontal = 22.dp, vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                color = textColor,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Summary Metric Cards: Total Penjualan, Jumlah Transaksi
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Total Penjualan Card
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(20.dp),
+                        elevation = CardDefaults.cardElevation(1.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "Total Penjualan",
+                                fontSize = 12.sp,
+                                color = Color(0xFF757575)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = formatRupiah(periodSales),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1D1B20)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFFE8F5E9))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "Aktif",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF2E7D32),
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+
+                    // Jumlah Transaksi Card
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(20.dp),
+                        elevation = CardDefaults.cardElevation(1.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "Jumlah Transaksi",
+                                fontSize = 12.sp,
+                                color = Color(0xFF757575)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "$periodTxCount",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1D1B20)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFFE8F5E9))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "$periodTxCount Transaksi",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF2E7D32),
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Card: Grafik Penjualan
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = CardDefaults.cardElevation(1.dp)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text(
+                            text = "Grafik Penjualan",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = Color(0xFF1D1B20)
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        SalesLineChart(
+                            points = chartPoints,
+                            labels = chartLabels,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(190.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Card: Penjualan per Kategori
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = CardDefaults.cardElevation(1.dp)
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text(
+                            text = "Penjualan per Kategori",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = Color(0xFF1D1B20)
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        if (categorySalesList.isEmpty()) {
+                            Text(
+                                text = "Belum ada kategori yang terdaftar.",
+                                fontSize = 12.sp,
+                                color = Color.Gray,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        } else {
+                            categorySalesList.forEach { item ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = item.categoryName,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 13.sp,
+                                            color = Color(0xFF1D1B20)
+                                        )
+                                        Text(
+                                            text = "${item.percentage}%",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            color = Color(0xFF1D1B20)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(10.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(Color(0xFFE0F2F1)),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        val fraction = (item.percentage / 100f).coerceIn(0f, 1f)
+                                        if (fraction > 0f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxHeight()
+                                                    .fillMaxWidth(fraction)
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .background(item.barColor)
+                                            )
+                                        }
+                                        // Small decorative dot at the right end of the track
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.CenterEnd)
+                                                .padding(end = 6.dp)
+                                                .size(4.dp)
+                                                .clip(CircleShape)
+                                                .background(item.barColor.copy(alpha = 0.5f))
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
             Text(
                 text = "Ringkasan Laporan Penjualan",
                 fontWeight = FontWeight.Bold,
@@ -5668,70 +8616,198 @@ fun LaporanScreen(viewModel: CashierViewModel) {
                 modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
             )
 
+            var reportStartDateMillis by remember {
+                mutableStateOf(ReportDateRangeHelper.normalizeStartOfDay(System.currentTimeMillis()))
+            }
+            var reportEndDateMillis by remember {
+                mutableStateOf(ReportDateRangeHelper.normalizeStartOfDay(System.currentTimeMillis()))
+            }
+            var showRangePickerDialog by remember { mutableStateOf(false) }
+
+            val idLocale = Locale("id", "ID")
+            val sdfReportDate = remember { SimpleDateFormat("dd/MM/yyyy", idLocale) }
+            val sdfMonthYear = remember { SimpleDateFormat("MMM yyyy", idLocale) }
+
+            val selectedRangeDays = remember(reportStartDateMillis, reportEndDateMillis) {
+                ReportDateRangeHelper.calculateInclusiveDays(reportStartDateMillis, reportEndDateMillis)
+            }
+            val isMultiDayRange = selectedRangeDays > 1
+
+            val rangeStartInclusive = remember(reportStartDateMillis) {
+                ReportDateRangeHelper.normalizeStartOfDay(reportStartDateMillis)
+            }
+            val rangeEndInclusive = remember(reportEndDateMillis) {
+                ReportDateRangeHelper.normalizeEndOfDayInclusive(reportEndDateMillis)
+            }
+
+            val selectedRangeTxs = remember(txs, rangeStartInclusive, rangeEndInclusive) {
+                txs.filter { it.timestamp in rangeStartInclusive..rangeEndInclusive }
+            }
+            val selectedRangeExpenses = remember(expenses, rangeStartInclusive, rangeEndInclusive) {
+                expenses.filter { it.timestamp in rangeStartInclusive..rangeEndInclusive }
+            }
+
+            val rangeSales = remember(selectedRangeTxs) {
+                selectedRangeTxs.filter { it.paymentStatus == "LUNAS" }.sumOf { it.totalAmount }
+            }
+            val rangeExpensesTotal = remember(selectedRangeExpenses) {
+                selectedRangeExpenses.sumOf { it.amount }
+            }
+            val rangeNetProfit = rangeSales - rangeExpensesTotal
+
+            if (showRangePickerDialog) {
+                ReportDateRangePickerDialog(
+                    initialStartMillis = reportStartDateMillis,
+                    initialEndMillis = reportEndDateMillis,
+                    onDismiss = { showRangePickerDialog = false },
+                    onConfirm = { pickedStart, pickedEnd ->
+                        val clamped = ReportDateRangeHelper.clampRangeToMaxDays(pickedStart, pickedEnd)
+                        reportStartDateMillis = clamped.first
+                        reportEndDateMillis = clamped.second
+                        showRangePickerDialog = false
+                    }
+                )
+            }
+
+            val reportDateLabel = if (isMultiDayRange) {
+                "${sdfReportDate.format(Date(reportStartDateMillis))} - ${sdfReportDate.format(Date(reportEndDateMillis))} ($selectedRangeDays Hari)"
+            } else {
+                sdfReportDate.format(Date(reportStartDateMillis))
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Tanggal Laporan: $reportDateLabel",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF004D40),
+                    modifier = Modifier.weight(1f)
+                )
+
+                TextButton(
+                    onClick = { showRangePickerDialog = true },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("pilih_tanggal_laporan_button"),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Icon(imageVector = Icons.Default.CalendarMonth, contentDescription = "Pilih rentang tanggal", modifier = Modifier.size(15.dp), tint = Color(0xFF007A7E))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Pilih Tanggal", fontSize = 12.sp, color = Color(0xFF007A7E), fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = {
-                        viewModel.printDailyReport(context)
+                        viewModel.printDailyReport(context, reportStartDateMillis, reportEndDateMillis)
                     },
-                    modifier = Modifier.weight(1.2f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("cetak_laporan_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                 ) {
-                    Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Cetak Printer Harian", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    val printBtnText = if (isMultiDayRange) {
+                        "Cetak ($selectedRangeDays Hr)"
+                    } else {
+                        "Cetak (${sdfReportDate.format(Date(reportStartDateMillis))})"
+                    }
+                    Text(printBtnText, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                 }
 
-                Button(
+                OutlinedButton(
                     onClick = {
-                        val todayStart = Calendar.getInstance().apply {
-                            set(Calendar.HOUR_OF_DAY, 0)
-                            set(Calendar.MINUTE, 0)
-                            set(Calendar.SECOND, 0)
-                            set(Calendar.MILLISECOND, 0)
-                        }.timeInMillis
-                        val dailyTxs = txs.filter { it.timestamp >= todayStart }
-                        val dailyExpenses = expenses.filter { it.timestamp >= todayStart }
-                        exportReportToPdf(context, false, dailyTxs, dailyExpenses, viewModel.storeConfig.value)
+                        exportReportToPdf(
+                            context = context,
+                            isMonthly = false,
+                            transactions = selectedRangeTxs,
+                            expenses = selectedRangeExpenses,
+                            storeConfig = viewModel.storeConfig.value,
+                            startDateMillis = rangeStartInclusive,
+                            endDateMillis = rangeEndInclusive
+                        )
                     },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("pdf_harian_rentang_button"),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF007A7E)),
+                    border = BorderStroke(1.dp, Color(0xFF007A7E)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                 ) {
-                    Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("PDF Harian", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(
+                        text = if (isMultiDayRange) "PDF ($selectedRangeDays Hr)" else "PDF Harian",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
                 }
 
-                Button(
+                OutlinedButton(
                     onClick = {
-                        val monthStart = Calendar.getInstance().apply {
-                            set(Calendar.DAY_OF_MONTH, 1)
-                            set(Calendar.HOUR_OF_DAY, 0)
-                            set(Calendar.MINUTE, 0)
-                            set(Calendar.SECOND, 0)
-                            set(Calendar.MILLISECOND, 0)
-                        }.timeInMillis
-                        val monthlyTxs = txs.filter { it.timestamp >= monthStart }
-                        val monthlyExpenses = expenses.filter { it.timestamp >= monthStart }
-                        exportReportToPdf(context, true, monthlyTxs, monthlyExpenses, viewModel.storeConfig.value)
+                        val (monthStart, monthEndInclusive) = ReportDateRangeHelper.getFullMonthBounds(reportStartDateMillis)
+                        val monthlyTxs = txs.filter { it.timestamp in monthStart..monthEndInclusive }
+                        val monthlyExpenses = expenses.filter { it.timestamp in monthStart..monthEndInclusive }
+                        exportReportToPdf(
+                            context = context,
+                            isMonthly = true,
+                            transactions = monthlyTxs,
+                            expenses = monthlyExpenses,
+                            storeConfig = viewModel.storeConfig.value,
+                            startDateMillis = monthStart,
+                            endDateMillis = monthEndInclusive
+                        )
                     },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("pdf_bulanan_button"),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF007A7E)),
+                    border = BorderStroke(1.dp, Color(0xFF007A7E)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                 ) {
-                    Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("PDF Bulanan", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(
+                        text = "PDF Bulanan",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
                 }
             }
 
-            // Total statistics rows
+            val fullMonthInfo = remember(reportStartDateMillis) {
+                val (mStart, mEnd) = ReportDateRangeHelper.getFullMonthBounds(reportStartDateMillis)
+                val lastDayNum = ReportDateRangeHelper.calculateInclusiveDays(mStart, mEnd)
+                "PDF Bulanan mencakup full tgl 1 – $lastDayNum ${sdfMonthYear.format(Date(mStart))}"
+            }
+            Text(
+                text = fullMonthInfo,
+                fontSize = 11.sp,
+                color = Color(0xFF757575),
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+
+            // Total statistics rows (reflecting selected date / 1-90 day range)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -5739,13 +8815,19 @@ fun LaporanScreen(viewModel: CashierViewModel) {
                 elevation = CardDefaults.cardElevation(1.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    LaporanSummaryRow(title = "Total Pendapatan Bersih", value = formatRupiah(totalSales), color = Color(0xFF2E7D32))
-                    LaporanSummaryRow(title = "Total Pengeluaran Toko", value = formatRupiah(totalExpenses), color = Color(0xFFC62828))
+                    Text(
+                        text = "Ringkasan Periode ($reportDateLabel)",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF007A7E)
+                    )
+                    LaporanSummaryRow(title = "Total Pendapatan Bersih", value = formatRupiah(rangeSales), color = Color(0xFF2E7D32))
+                    LaporanSummaryRow(title = "Total Pengeluaran Toko", value = formatRupiah(rangeExpensesTotal), color = Color(0xFFC62828))
                     Divider()
                     LaporanSummaryRow(
                         title = "Keuntungan Bersih",
-                        value = formatRupiah(netProfit),
-                        color = if (netProfit >= 0) Color(0xFF00796B) else Color.Red,
+                        value = formatRupiah(rangeNetProfit),
+                        color = if (rangeNetProfit >= 0) Color(0xFF007A7E) else Color.Red,
                         bold = true
                     )
                 }
@@ -5753,68 +8835,61 @@ fun LaporanScreen(viewModel: CashierViewModel) {
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Dynamic Custom Canvas Bar Chart for Sales Trend
-            Text(
-                text = "Tren Penjualan (5 Transaksi Terakhir)",
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                color = Color.DarkGray,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
+            // Revenue and Expense Details (defaults to matching the selected date / range!)
+            var showAllReportActivities by remember { mutableStateOf(false) }
 
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                shape = RoundedCornerShape(16.dp),
-                elevation = CardDefaults.cardElevation(1.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    val last5SalesValues = txs.take(5).map { it.totalAmount }.reversed()
-                    val last5Labels = txs.take(5).map { it.id.takeLast(4) }.reversed()
-
-                    if (last5SalesValues.isEmpty()) {
-                        Box(modifier = Modifier.height(150.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Text("Tidak ada data transaksi untuk ditampilkan grafik.", color = Color.Gray, fontSize = 12.sp)
-                        }
-                    } else {
-                        SimpleBarChart(
-                            sales = last5SalesValues,
-                            labels = last5Labels,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            last5Labels.forEach { label ->
-                                Text(text = label, fontSize = 9.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
+                Text(
+                    text = if (!showAllReportActivities) "Aktivitas ($reportDateLabel)" else "Semua Aktivitas Keuangan",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = Color.DarkGray,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = !showAllReportActivities,
+                    onClick = { showAllReportActivities = false },
+                    label = { Text("Sesuai Periode (${selectedRangeTxs.size + selectedRangeExpenses.size})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("laporan_filter_periode_chip"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Color(0xFFE0F2F1),
+                        selectedLabelColor = Color(0xFF004D40)
+                    )
+                )
+                FilterChip(
+                    selected = showAllReportActivities,
+                    onClick = { showAllReportActivities = true },
+                    label = { Text("Semua (${txs.size + expenses.size})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("laporan_filter_semua_chip"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Color(0xFFE0F2F1),
+                        selectedLabelColor = Color(0xFF004D40)
+                    )
+                )
+            }
 
-            // Revenue and Expense Details
-            Text(
-                text = "Semua Aktivitas Keuangan",
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                color = Color.DarkGray,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
-
-            // Combined list of sales & expenses
-            val activities = (txs.map { ActivityItem(it.id, it.customerName, it.totalAmount, it.timestamp, true) } +
-                              expenses.map { ActivityItem(it.description, "Toko", it.amount, it.timestamp, false) })
+            val sourceTxsForList = if (!showAllReportActivities) selectedRangeTxs else txs
+            val sourceExpensesForList = if (!showAllReportActivities) selectedRangeExpenses else expenses
+            val activities = (sourceTxsForList.map { ActivityItem(it.id, it.customerName, it.totalAmount, it.timestamp, true) } +
+                              sourceExpensesForList.map { ActivityItem(it.description, "Toko", it.amount, it.timestamp, false) })
                 .sortedByDescending { it.timestamp }
 
             if (activities.isEmpty()) {
-                Text("Belum ada aktivitas.", color = Color.Gray, fontSize = 12.sp)
+                Text("Belum ada aktivitas pada periode ini.", color = Color.Gray, fontSize = 12.sp)
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 32.dp)) {
                     activities.forEach { act ->
@@ -5844,6 +8919,139 @@ fun LaporanScreen(viewModel: CashierViewModel) {
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                val allShifts by viewModel.allShifts.collectAsStateWithLifecycle()
+                val closedShifts = remember(allShifts) { allShifts.filter { it.isClosed } }
+
+                Text(
+                    text = "Riwayat Tutup Hari & Collection (${closedShifts.size})",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = Color.DarkGray,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+
+                if (closedShifts.isEmpty()) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Box(modifier = Modifier.padding(16.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("Belum ada riwayat sesi tutup hari tersimpan.", color = Color.Gray, fontSize = 12.sp)
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        closedShifts.take(15).forEach { shift ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                shape = RoundedCornerShape(14.dp),
+                                elevation = CardDefaults.cardElevation(1.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = "Shift ${shift.shiftDate}",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp,
+                                                color = Color(0xFF1D1B20)
+                                            )
+                                            val openStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(shift.openTime))
+                                            val closeStr = if (shift.closeTime != null) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(shift.closeTime)) else "-"
+                                            Text(
+                                                text = "Jam: $openStr - $closeStr • ${shift.openedBy}",
+                                                fontSize = 11.sp,
+                                                color = Color.Gray
+                                            )
+                                        }
+                                        val diffBadgeColor = when {
+                                            shift.cashDifference == 0.0 -> Color(0xFF2E7D32)
+                                            shift.cashDifference > 0.0 -> Color(0xFF1565C0)
+                                            else -> Color(0xFFC62828)
+                                        }
+                                        val diffBadgeText = when {
+                                            shift.cashDifference == 0.0 -> "PAS"
+                                            shift.cashDifference > 0.0 -> "LEBIH +${formatRupiah(shift.cashDifference)}"
+                                            else -> "KURANG -${formatRupiah(-shift.cashDifference)}"
+                                        }
+                                        Surface(
+                                            color = diffBadgeColor.copy(alpha = 0.12f),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                text = diffBadgeText,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp,
+                                                color = diffBadgeColor,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Divider(modifier = Modifier.padding(vertical = 8.dp))
+
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Omzet (${shift.totalTransactions} Tx):", fontSize = 11.sp, color = Color.Gray)
+                                        Text(formatRupiah(shift.totalSales), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007A7E))
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Kas Fisik Dihitung:", fontSize = 11.sp, color = Color.Gray)
+                                        Text(formatRupiah(shift.actualCash), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                viewModel.currentViewingShift.value = shift
+                                                viewModel.showShiftReceiptDialog.value = true
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Lihat Struk", fontSize = 11.sp)
+                                        }
+
+                                        Button(
+                                            onClick = {
+                                                viewModel.printShiftCloseReceipt(shift, context)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Cetak Struk", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .height(112.dp)
+                )
             }
         }
     }
@@ -5863,46 +9071,141 @@ fun LaporanSummaryRow(title: String, value: String, color: Color, bold: Boolean 
     }
 }
 
+enum class LaporanPeriod {
+    HARI_INI,
+    MINGGU_INI,
+    BULAN_INI
+}
+
+data class CategorySalesPresentation(
+    val categoryName: String,
+    val totalAmount: Double,
+    val percentage: Int,
+    val barColor: Color
+)
+
 @Composable
-fun SimpleBarChart(sales: List<Double>, labels: List<String>, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val width = size.width
-        val height = size.height
-        val maxVal = (sales.maxOrNull() ?: 1.0).coerceAtLeast(1000.0)
+fun SalesLineChart(
+    points: List<Double>,
+    labels: List<String>,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            val width = size.width
+            val height = size.height
 
-        val paddingLeft = 30.dp.toPx()
-        val paddingBottom = 16.dp.toPx()
-        val chartWidth = width - paddingLeft
-        val chartHeight = height - paddingBottom
+            if (points.isEmpty()) return@Canvas
 
-        // Grid Lines
-        val gridCount = 4
-        for (i in 0..gridCount) {
-            val y = chartHeight - (chartHeight / gridCount * i)
-            drawLine(
-                color = Color.LightGray.copy(alpha = 0.4f),
-                start = Offset(paddingLeft, y),
-                end = Offset(width, y),
-                strokeWidth = 1.dp.toPx()
+            val strokeWidth = 3.5.dp.toPx()
+            val pointRadius = 5.dp.toPx()
+            val pointBorderWidth = 2.dp.toPx()
+
+            val maxVal = (points.maxOrNull() ?: 1.0).let { if (it <= 0.0) 1.0 else it }
+            val minVal = 0.0
+
+            val leftPadding = 12.dp.toPx()
+            val rightPadding = 12.dp.toPx()
+            val topPadding = 16.dp.toPx()
+            val bottomPadding = 16.dp.toPx()
+
+            val usableWidth = (width - leftPadding - rightPadding).coerceAtLeast(1f)
+            val usableHeight = (height - topPadding - bottomPadding).coerceAtLeast(1f)
+
+            val count = points.size
+            val stepX = if (count > 1) usableWidth / (count - 1) else 0f
+
+            val coords = points.mapIndexed { index, value ->
+                val x = leftPadding + index * stepX
+                val normalizedY = if (maxVal > minVal) ((value - minVal) / (maxVal - minVal)).toFloat().coerceIn(0f, 1f) else 0f
+                val y = height - bottomPadding - (normalizedY * usableHeight)
+                Offset(x, y)
+            }
+
+            // Build smooth curve path
+            val path = Path()
+            coords.forEachIndexed { i, pt ->
+                if (i == 0) {
+                    path.moveTo(pt.x, pt.y)
+                } else {
+                    val prev = coords[i - 1]
+                    val controlX1 = prev.x + (pt.x - prev.x) / 2f
+                    val controlY1 = prev.y
+                    val controlX2 = prev.x + (pt.x - prev.x) / 2f
+                    val controlY2 = pt.y
+                    path.cubicTo(controlX1, controlY1, controlX2, controlY2, pt.x, pt.y)
+                }
+            }
+
+            // Fill gradient under curve
+            val fillPath = Path().apply {
+                addPath(path)
+                lineTo(coords.last().x, height - bottomPadding)
+                lineTo(coords.first().x, height - bottomPadding)
+                close()
+            }
+
+            drawPath(
+                path = fillPath,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0x35007A7E),
+                        Color(0x15007A7E),
+                        Color(0x02007A7E)
+                    ),
+                    startY = topPadding,
+                    endY = height - bottomPadding
+                )
             )
+
+            // Draw line stroke
+            drawPath(
+                path = path,
+                color = Color(0xFF007A7E),
+                style = Stroke(
+                    width = strokeWidth,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
+
+            // Draw circular node points
+            coords.forEach { pt ->
+                // Outer circle border
+                drawCircle(
+                    color = Color(0xFF004D40),
+                    radius = pointRadius,
+                    center = pt,
+                    style = Stroke(width = pointBorderWidth)
+                )
+                // Inner white circle
+                drawCircle(
+                    color = Color.White,
+                    radius = (pointRadius - (pointBorderWidth / 2)).coerceAtLeast(1f),
+                    center = pt
+                )
+            }
         }
 
-        // Draw Bars
-        val barCount = sales.size
-        if (barCount > 0) {
-            val barSpacing = chartWidth / barCount
-            val barWidth = barSpacing * 0.5f
+        Spacer(modifier = Modifier.height(10.dp))
 
-            for (i in 0 until barCount) {
-                val x = paddingLeft + (barSpacing * i) + (barSpacing - barWidth) / 2
-                val barHeight = (sales[i] / maxVal) * chartHeight
-                val y = chartHeight - barHeight
-
-                drawRoundRect(
-                    color = Color(0xFF007A7E),
-                    topLeft = Offset(x, y.toFloat()),
-                    size = Size(barWidth, barHeight.toFloat()),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(6.dp.toPx(), 6.dp.toPx())
+        // Time / date labels at bottom
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            labels.forEach { label ->
+                Text(
+                    text = label,
+                    fontSize = 11.sp,
+                    color = Color(0xFF757575),
+                    fontWeight = FontWeight.Normal
                 )
             }
         }
@@ -6047,145 +9350,19 @@ fun exportReportToPdf(
     isMonthly: Boolean,
     transactions: List<Transaction>,
     expenses: List<Expense>,
-    storeConfig: StoreConfig
+    storeConfig: StoreConfig,
+    startDateMillis: Long? = null,
+    endDateMillis: Long? = null
 ) {
-    try {
-        val pdfDocument = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create() // A4 Size: 595 x 842 points
-        val page = pdfDocument.startPage(pageInfo)
-        val canvas = page.canvas
-
-        val paint = Paint()
-        val titlePaint = Paint().apply {
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 18f
-            color = android.graphics.Color.BLACK
-        }
-        val headerPaint = Paint().apply {
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 12f
-            color = android.graphics.Color.DKGRAY
-        }
-        val bodyPaint = Paint().apply {
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-            textSize = 10f
-            color = android.graphics.Color.BLACK
-        }
-        val boldBodyPaint = Paint().apply {
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 10f
-            color = android.graphics.Color.BLACK
-        }
-        val linePaint = Paint().apply {
-            color = android.graphics.Color.LTGRAY
-            strokeWidth = 1f
-        }
-
-        var y = 40f
-
-        // Draw Header
-        canvas.drawText(storeConfig.storeName.uppercase(), 40f, y, titlePaint)
-        y += 18f
-        canvas.drawText(storeConfig.storeAddress, 40f, y, bodyPaint)
-        y += 14f
-        canvas.drawText("Pemilik: ${storeConfig.ownerName}", 40f, y, bodyPaint)
-        y += 24f
-
-        val periodText = if (isMonthly) "LAPORAN PENJUALAN BULANAN" else "LAPORAN PENJUALAN HARIAN"
-        canvas.drawText(periodText, 40f, y, headerPaint)
-        y += 14f
-        val sdf = SimpleDateFormat("dd MMMM yyyy HH:mm", Locale.getDefault())
-        canvas.drawText("Tanggal Cetak: ${sdf.format(Date())}", 40f, y, bodyPaint)
-        y += 20f
-
-        canvas.drawLine(40f, y, 555f, y, linePaint)
-        y += 15f
-
-        // Financial Summary
-        val totalSales = transactions.filter { it.paymentStatus == "LUNAS" }.sumOf { it.totalAmount }
-        val totalExpenses = expenses.sumOf { it.amount }
-        val netProfit = totalSales - totalExpenses
-
-        canvas.drawText("RINGKASAN KEUANGAN", 40f, y, headerPaint)
-        y += 18f
-        canvas.drawText("Total Penjualan (Lunas):", 40f, y, bodyPaint)
-        canvas.drawText(formatRupiah(totalSales), 400f, y, boldBodyPaint)
-        y += 14f
-        canvas.drawText("Total Pengeluaran:", 40f, y, bodyPaint)
-        canvas.drawText(formatRupiah(totalExpenses), 400f, y, boldBodyPaint)
-        y += 14f
-        canvas.drawText("Keuntungan Bersih:", 40f, y, boldBodyPaint)
-        canvas.drawText(formatRupiah(netProfit), 400f, y, boldBodyPaint)
-        y += 20f
-
-        canvas.drawLine(40f, y, 555f, y, linePaint)
-        y += 15f
-
-        // Activities List
-        canvas.drawText("DAFTAR AKTIVITAS KEUANGAN", 40f, y, headerPaint)
-        y += 18f
-
-        // Table Header
-        canvas.drawText("Keterangan", 40f, y, headerPaint)
-        canvas.drawText("Tipe", 280f, y, headerPaint)
-        canvas.drawText("Waktu", 360f, y, headerPaint)
-        canvas.drawText("Jumlah", 470f, y, headerPaint)
-        y += 8f
-        canvas.drawLine(40f, y, 555f, y, linePaint)
-        y += 15f
-
-        val combinedActivities = (transactions.map { Pair(it.id + " (" + it.customerName + ")", Pair("Penjualan", Pair(it.timestamp, it.totalAmount))) } +
-                expenses.map { Pair(it.description, Pair("Pengeluaran", Pair(it.timestamp, -it.amount))) })
-                .sortedByDescending { it.second.first }
-
-        combinedActivities.take(20).forEach { act ->
-            if (y > 780f) {
-                return@forEach
-            }
-            val title = if (act.first.length > 35) act.first.take(32) + "..." else act.first
-            canvas.drawText(title, 40f, y, bodyPaint)
-            canvas.drawText(act.second.first, 280f, y, bodyPaint)
-            
-            val itemDate = SimpleDateFormat("dd/MM/yy HH:mm", Locale.getDefault()).format(Date(act.second.second.first))
-            canvas.drawText(itemDate, 360f, y, bodyPaint)
-            
-            val amt = act.second.second.second
-            val amtText = (if (amt >= 0) "+" else "") + formatRupiah(amt)
-            val colorPaint = Paint(bodyPaint).apply {
-                color = if (amt >= 0) android.graphics.Color.parseColor("#2E7D32") else android.graphics.Color.parseColor("#C62828")
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-            canvas.drawText(amtText, 470f, y, colorPaint)
-            y += 16f
-        }
-
-        pdfDocument.finishPage(page)
-
-        val fileName = if (isMonthly) "Laporan_Bulanan_${System.currentTimeMillis()}.pdf" else "Laporan_Harian_${System.currentTimeMillis()}.pdf"
-        val file = File(context.cacheDir, fileName)
-        val outputStream = FileOutputStream(file)
-        pdfDocument.writeTo(outputStream)
-        pdfDocument.close()
-        outputStream.close()
-
-        val fileUri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
-
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, fileUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, "Bagikan Laporan PDF"))
-        Toast.makeText(context, "Laporan berhasil diekspor!", Toast.LENGTH_SHORT).show()
-
-    } catch (e: Exception) {
-        e.printStackTrace()
-        Toast.makeText(context, "Gagal mengekspor: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
-    }
+    shareReportPdfToSystem(
+        context = context,
+        isMonthly = isMonthly,
+        transactions = transactions,
+        expenses = expenses,
+        storeConfig = storeConfig,
+        startDateMillis = startDateMillis,
+        endDateMillis = endDateMillis
+    )
 }
 
 @OptIn(ExperimentalPermissionsApi::class)
@@ -6324,7 +9501,7 @@ fun BluetoothPrinterDialog(
                             ) {
                                 Button(
                                     onClick = { viewModel.printTestReceipt(context) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(vertical = 6.dp)
@@ -6432,7 +9609,7 @@ fun BluetoothPrinterDialog(
                                             text = if (isCurrent) "Aktif" else "Hubungkan",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isCurrent) Color(0xFF2E7D32) else Color(0xFF00796B)
+                                            color = if (isCurrent) Color(0xFF2E7D32) else Color(0xFF007A7E)
                                         )
                                     }
                                 }
@@ -6505,12 +9682,44 @@ fun BackupScreen(viewModel: CashierViewModel) {
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
 
     var lastBackupPath by remember { mutableStateOf<String?>(null) }
-    var lastBackupJson by remember { mutableStateOf<String?>(null) }
-    var restoreInputJson by remember { mutableStateOf("") }
-    var showRestoreConfirmDialog by remember { mutableStateOf(false) }
+    var lastBackupFile by remember { mutableStateOf<File?>(null) }
     var isExporting by remember { mutableStateOf(false) }
 
-    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+    var selectedFileContent by remember { mutableStateOf<String?>(null) }
+    var selectedFileName by remember { mutableStateOf<String?>(null) }
+    var showRestoreConfirmDialog by remember { mutableStateOf(false) }
+    var isRestoring by remember { mutableStateOf(false) }
+
+    // System File Picker for restoring JSON file directly without manual typing
+    val restoreFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                    val content = inputStream.bufferedReader().use { it.readText() }
+                    if (content.isNotBlank()) {
+                        selectedFileContent = content
+                        var name = "File Cadangan (.json)"
+                        try {
+                            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                if (nameIdx != -1 && cursor.moveToFirst()) {
+                                    name = cursor.getString(nameIdx)
+                                }
+                            }
+                        } catch (_: Exception) {}
+                        selectedFileName = name
+                        showRestoreConfirmDialog = true
+                    } else {
+                        Toast.makeText(context, "File cadangan kosong!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, "Gagal membaca file cadangan: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -6545,7 +9754,7 @@ fun BackupScreen(viewModel: CashierViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(imageVector = Icons.Default.Storage, contentDescription = null, tint = Color(0xFF00796B))
+                        Icon(imageVector = Icons.Default.Storage, contentDescription = null, tint = Color(0xFF007A7E))
                         Text("Status Database Lokalan (Room)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFF004D40))
                     }
                     Spacer(modifier = Modifier.height(10.dp))
@@ -6554,19 +9763,19 @@ fun BackupScreen(viewModel: CashierViewModel) {
                         horizontalArrangement = Arrangement.SpaceAround
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("${products.size}", fontWeight = FontWeight.Black, fontSize = 18.sp, color = Color(0xFF00796B))
+                            Text("${products.size}", fontWeight = FontWeight.Black, fontSize = 18.sp, color = Color(0xFF007A7E))
                             Text("Produk", fontSize = 11.sp, color = Color.Gray)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("${categories.size}", fontWeight = FontWeight.Black, fontSize = 18.sp, color = Color(0xFF00796B))
+                            Text("${categories.size}", fontWeight = FontWeight.Black, fontSize = 18.sp, color = Color(0xFF007A7E))
                             Text("Kategori", fontSize = 11.sp, color = Color.Gray)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("${customers.size}", fontWeight = FontWeight.Black, fontSize = 18.sp, color = Color(0xFF00796B))
+                            Text("${customers.size}", fontWeight = FontWeight.Black, fontSize = 18.sp, color = Color(0xFF007A7E))
                             Text("Pelanggan", fontSize = 11.sp, color = Color.Gray)
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("${transactions.size}", fontWeight = FontWeight.Black, fontSize = 18.sp, color = Color(0xFF00796B))
+                            Text("${transactions.size}", fontWeight = FontWeight.Black, fontSize = 18.sp, color = Color(0xFF007A7E))
                             Text("Transaksi", fontSize = 11.sp, color = Color.Gray)
                         }
                     }
@@ -6615,17 +9824,19 @@ fun BackupScreen(viewModel: CashierViewModel) {
                             viewModel.exportBackup(context) { success, json, file ->
                                 isExporting = false
                                 if (success) {
-                                    lastBackupJson = json
                                     lastBackupPath = file?.absolutePath
+                                    lastBackupFile = file
                                     Toast.makeText(context, "Backup Berhasil Disimpan!\n${file?.name}", Toast.LENGTH_LONG).show()
                                 } else {
                                     Toast.makeText(context, "Gagal backup: $json", Toast.LENGTH_LONG).show()
                                 }
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00796B)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                         enabled = !isExporting
                     ) {
                         if (isExporting) {
@@ -6633,9 +9844,9 @@ fun BackupScreen(viewModel: CashierViewModel) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Membuat File Backup...")
                         } else {
-                            Icon(imageVector = Icons.Default.Save, contentDescription = null)
+                            Icon(imageVector = Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Buat File Backup JSON Sekarang")
+                            Text("Cadangkan Database Sekarang", fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -6646,27 +9857,32 @@ fun BackupScreen(viewModel: CashierViewModel) {
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                Text("File Backup Terakhir Saved:", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF007A7E))
-                                Text(lastBackupPath ?: "", fontSize = 10.sp, color = Color.DarkGray, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text("File Tersimpan di Perangkat:", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF007A7E))
+                                Text(lastBackupPath ?: "", fontSize = 11.sp, color = Color.DarkGray, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            lastBackupJson?.let {
-                                                clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(it))
-                                                Toast.makeText(context, "Teks JSON Backup tersalin ke Clipboard!", Toast.LENGTH_SHORT).show()
+                                Button(
+                                    onClick = {
+                                        lastBackupFile?.let { f ->
+                                            try {
+                                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "application/json"
+                                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                context.startActivity(Intent.createChooser(shareIntent, "Bagikan File Backup"))
+                                            } catch (e: Exception) {
+                                                Toast.makeText(context, "Gagal membagikan: ${e.message}", Toast.LENGTH_SHORT).show()
                                             }
-                                        },
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(32.dp)
-                                    ) {
-                                        Icon(imageVector = Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Salin Teks JSON", fontSize = 11.sp)
-                                    }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Bagikan / Kirim File Backup", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -6674,13 +9890,7 @@ fun BackupScreen(viewModel: CashierViewModel) {
                 }
             }
 
-            // SECTION 1.5: REAL-TIME CLOUD SYNC
-            val isAutoSyncEnabled by viewModel.isAutoSyncEnabled.collectAsStateWithLifecycle()
-            val cloudProjectId by viewModel.cloudProjectId.collectAsStateWithLifecycle()
-            val cloudSyncUrl by viewModel.cloudSyncUrl.collectAsStateWithLifecycle()
-            val cloudSyncStatus by viewModel.cloudSyncStatus.collectAsStateWithLifecycle()
-            val cloudSyncLogs by viewModel.cloudSyncLogs.collectAsStateWithLifecycle()
-
+            // TOMBOL 2: PULIHKAN / RESTORE DATABASE
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -6693,235 +9903,48 @@ fun BackupScreen(viewModel: CashierViewModel) {
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFE3F2FD)),
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFFE0F2F1)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(imageVector = Icons.Default.CloudUpload, contentDescription = null, tint = Color(0xFF1976D2))
+                            Icon(imageVector = Icons.Default.Restore, contentDescription = null, tint = Color(0xFF007A7E))
                         }
                         Column {
-                            Text("Sinkronisasi Cloud Real-Time", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF1D1B20))
-                            Text("Simpan data otomatis ke Google Cloud Console", fontSize = 11.sp, color = Color.Gray)
+                            Text("2. Pulihkan Database", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF1D1B20))
+                            Text("Pilih file cadangan JSON dari penyimpanan HP", fontSize = 12.sp, color = Color.Gray)
                         }
                     }
 
                     Text(
-                        text = "Ketika aktif, setiap penambahan/pembaruan produk, transaksi, pelanggan, atau pengeluaran akan otomatis dicadangkan ke project cloud Anda secara real-time.",
+                        text = "Tekan tombol di bawah untuk memilih file backup (.json). Data toko akan dipulihkan secara otomatis tanpa perlu mengisi manual.",
                         fontSize = 12.sp,
                         color = Color.DarkGray
                     )
 
-                    // Auto Sync Toggle Switch
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color(0xFFF5F5F5), RoundedCornerShape(12.dp))
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            // Pulsing dot or status icon
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isAutoSyncEnabled) Color(0xFF2E7D32) else Color.Gray)
-                            )
-                            Column {
-                                Text("Status Sinkronisasi", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Text(cloudSyncStatus, fontSize = 11.sp, color = if (isAutoSyncEnabled) Color(0xFF2E7D32) else Color.Gray)
-                            }
-                        }
-                        Switch(
-                            checked = isAutoSyncEnabled,
-                            onCheckedChange = { viewModel.setAutoSyncEnabled(it) }
-                        )
-                    }
-
-                    // Cloud Project ID & Sync URL configuration
-                    var projectIdInput by remember { mutableStateOf(cloudProjectId) }
-                    var syncUrlInput by remember { mutableStateOf(cloudSyncUrl) }
-                    var showConfig by remember { mutableStateOf(false) }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        TextButton(onClick = { showConfig = !showConfig }) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(
-                                    imageVector = if (showConfig) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(if (showConfig) "Sembunyikan Pengaturan" else "Konfigurasi Cloud Project ID", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-
-                    if (showConfig) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedTextField(
-                                value = projectIdInput,
-                                onValueChange = {
-                                    projectIdInput = it
-                                    viewModel.setCloudProjectId(it)
-                                },
-                                label = { Text("Google Cloud Project ID") },
-                                placeholder = { Text("Contoh: gen-lang-client-...") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp)
-                            )
-
-                            OutlinedTextField(
-                                value = syncUrlInput,
-                                onValueChange = {
-                                    syncUrlInput = it
-                                    viewModel.setCloudSyncUrl(it)
-                                },
-                                label = { Text("Backup Cloud URL") },
-                                placeholder = { Text("https://...") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                        }
-                    }
-
-                    // Manual Sync Button
                     Button(
-                        onClick = { viewModel.triggerCloudSync() },
-                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            restoreFilePicker.launch("*/*")
+                        },
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1976D2)),
-                        enabled = isAutoSyncEnabled
-                    ) {
-                        Icon(imageVector = Icons.Default.Sync, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sinkronkan Semua Data Sekarang")
-                    }
-
-                    // Real-time Logs View
-                    if (cloudSyncLogs.isNotEmpty()) {
-                        Text("Log Sinkronisasi Cloud:", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color.Gray)
-                        Surface(
-                            color = Color(0xFF1E1E1E),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(120.dp)
-                        ) {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(8.dp),
-                                reverseLayout = false
-                            ) {
-                                items(cloudSyncLogs) { log ->
-                                    Text(
-                                        text = log,
-                                        color = if (log.contains("Sukses", ignoreCase = true)) Color(0xFF81C784) else if (log.contains("Gagal", ignoreCase = true) || log.contains("Kesalahan", ignoreCase = true)) Color(0xFFE57373) else Color(0xFFE0E0E0),
-                                        fontSize = 11.sp,
-                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                        modifier = Modifier.padding(vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // SECTION 2: IMPORT / RESTORE DATA
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(2.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFFFF3E0)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(imageVector = Icons.Default.Restore, contentDescription = null, tint = Color(0xFFE65100))
-                        }
-                        Column {
-                            Text("2. Pulihkan Data dari Cadangan", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF1D1B20))
-                            Text("Tempel teks JSON backup untuk restore data", fontSize = 11.sp, color = Color.Gray)
-                        }
-                    }
-
-                    Text(
-                        text = "Tempel isi teks file JSON backup yang kamu miliki di bawah ini untuk memulihkan seluruh katalog dan riwayat transaksi:",
-                        fontSize = 12.sp,
-                        color = Color.DarkGray
-                    )
-
-                    OutlinedTextField(
-                        value = restoreInputJson,
-                        onValueChange = { restoreInputJson = it },
-                        placeholder = { Text("Tempel teks JSON di sini (contoh: {\"appName\": \"Warkopedia\"...})", fontSize = 11.sp) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(110.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .height(48.dp),
+                        enabled = !isRestoring
                     ) {
-                        OutlinedButton(
-                            onClick = {
-                                val clipData = clipboardManager.getText()
-                                if (clipData != null && clipData.text.isNotBlank()) {
-                                    restoreInputJson = clipData.text
-                                    Toast.makeText(context, "Teks JSON ditempel dari Clipboard!", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(context, "Clipboard kosong!", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(imageVector = Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Tempel Clipboard", fontSize = 11.sp)
-                        }
-
-                        Button(
-                            onClick = {
-                                if (restoreInputJson.isNotBlank()) {
-                                    showRestoreConfirmDialog = true
-                                } else {
-                                    Toast.makeText(context, "Masukkan atau tempel teks JSON terlebih dahulu!", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100)),
-                            modifier = Modifier.weight(1.2f)
-                        ) {
-                            Icon(imageVector = Icons.Default.RestorePage, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Pulihkan Data", fontSize = 11.sp)
+                        if (isRestoring) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Memulihkan Data...")
+                        } else {
+                            Icon(imageVector = Icons.Default.RestorePage, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Pilih File & Pulihkan Database", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -6935,22 +9958,28 @@ fun BackupScreen(viewModel: CashierViewModel) {
     if (showRestoreConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showRestoreConfirmDialog = false },
-            title = { Text("Konfirmasi Pulihkan Data?") },
-            text = { Text("Proses ini akan memperbarui dan menggabungkan data lokal dengan file backup JSON. Lanjutkan?") },
+            icon = { Icon(imageVector = Icons.Default.Warning, contentDescription = null, tint = Color(0xFF007A7E)) },
+            title = { Text("Konfirmasi Pulihkan Database?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "File: ${selectedFileName ?: "File Cadangan"}\n\n" +
+                    "Sistem akan membaca dan menggabungkan data produk, pelanggan, dan transaksi ke dalam database lokal toko Anda. Lanjutkan proses pemulihan?"
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
-                        showRestoreConfirmDialog = false
-                        viewModel.restoreBackup(restoreInputJson) { success, summary ->
-                            if (success) {
-                                restoreInputJson = ""
-                                Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
-                            } else {
+                        val content = selectedFileContent
+                        if (!content.isNullOrBlank()) {
+                            showRestoreConfirmDialog = false
+                            isRestoring = true
+                            viewModel.restoreBackup(content) { success, summary ->
+                                isRestoring = false
                                 Toast.makeText(context, summary, Toast.LENGTH_LONG).show()
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
                 ) {
                     Text("Ya, Pulihkan Sekarang")
                 }
@@ -6973,7 +10002,30 @@ fun SettingsScreen(viewModel: CashierViewModel) {
     val context = LocalContext.current
     val storeConfig by viewModel.storeConfig.collectAsStateWithLifecycle()
     val loggedInUser by viewModel.loggedInUser.collectAsStateWithLifecycle()
+    val isAdmin = loggedInUser?.isAdmin == true
+
     var showEditStoreDialog by remember { mutableStateOf(false) }
+    var showCleanupConfirmDialog by remember { mutableStateOf(false) }
+    var cleanupResultDialogText by remember { mutableStateOf<String?>(null) }
+    var showChangeAdminPinDialog by remember { mutableStateOf(false) }
+    var showChangeKasirPinDialog by remember { mutableStateOf(false) }
+    var showResetTotalSoldDialog by remember { mutableStateOf(false) }
+
+    val lastSalesResetTimestamp by viewModel.lastSalesResetTimestamp.collectAsStateWithLifecycle()
+    val productSalesStats by viewModel.productSalesStats.collectAsStateWithLifecycle()
+    val totalSoldSum = remember(productSalesStats) { productSalesStats.values.sum() }
+    val lastResetText = remember(lastSalesResetTimestamp) {
+        if (lastSalesResetTimestamp > 0L) {
+            val sdf = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("id", "ID"))
+            sdf.format(Date(lastSalesResetTimestamp))
+        } else {
+            "Belum pernah di-reset (sejak awal)"
+        }
+    }
+    val allAuditLogs by viewModel.allAuditLogs.collectAsStateWithLifecycle()
+    val kasirLogsCount = remember(allAuditLogs) { allAuditLogs.count { it.actorRole.equals("KASIR", ignoreCase = true) } }
+    val adminLogsCount = remember(allAuditLogs) { allAuditLogs.count { it.actorRole.equals("ADMIN", ignoreCase = true) } }
+    val latestLog = remember(allAuditLogs) { allAuditLogs.maxByOrNull { it.timestamp } }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -6982,7 +10034,10 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 title = "Pengaturan Aplikasi",
                 onBack = { viewModel.navigateBack() }
             )
-        }
+        },
+        contentWindowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        )
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -7059,7 +10114,269 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
             }
 
-            // CARD 2: FITUR & PEMINDAI BARCODE
+            // CARD 2: KEAMANAN & UBAH PIN ADMIN / KASIR
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(16.dp),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFEDE7F6)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = Color(0xFF512DA8)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Keamanan & Ubah PIN", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF1D1B20))
+                            Text("Kelola proteksi PIN akses Administrator & Kasir", fontSize = 12.sp, color = Color.Gray)
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = Color.LightGray.copy(alpha = 0.4f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Akun Aktif Saat Ini:", fontSize = 12.sp, color = Color.Gray)
+                            Text(
+                                text = loggedInUser?.username?.ifBlank { if (isAdmin) "Administrator" else "Kasir" } ?: (if (isAdmin) "Administrator" else "Kasir"),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = Color(0xFF1D1B20)
+                            )
+                        }
+                        Surface(
+                            color = if (isAdmin) Color(0xFFE8F5E9) else Color(0xFFE0F2F1),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (isAdmin) Color(0xFF81C784) else Color(0xFF80CBC4))
+                        ) {
+                            Text(
+                                text = if (isAdmin) "AKUN ADMIN" else "AKUN KASIR",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isAdmin) Color(0xFF2E7D32) else Color(0xFF007A7E),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Surface(
+                        color = Color(0xFFF5F5F5),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Security,
+                                contentDescription = null,
+                                tint = Color(0xFF512DA8),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "PIN Admin terlindungi secara rahasia dan tidak dapat dilihat oleh akun Kasir.",
+                                fontSize = 11.sp,
+                                color = Color(0xFF424242)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Buttons
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { showChangeAdminPinDialog = true },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(imageVector = Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Ubah PIN Admin", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+
+                        if (isAdmin) {
+                            OutlinedButton(
+                                onClick = { showChangeKasirPinDialog = true },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color(0xFF007A7E)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF007A7E))
+                            ) {
+                                Icon(imageVector = Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Ubah PIN Kasir", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                }
+            }
+
+            // CARD: LOG AKTIVITAS (KASIR & ADMIN)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(16.dp),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFE0F2F1)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.HistoryEdu,
+                                contentDescription = null,
+                                tint = Color(0xFF007A7E)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Log Aktivitas (Kasir & Admin)", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF111D1D))
+                            Text("Riwayat aktivitas operasional kasir & admin dengan tanggal dan jam", fontSize = 12.sp, color = Color.Gray)
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = Color.LightGray.copy(alpha = 0.4f))
+
+                    // Summary Badges Row (Total, Kasir, Admin)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFF7FAFA),
+                            border = BorderStroke(1.dp, Color(0xFFB2DFDB))
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Total Log", fontSize = 10.5.sp, color = Color.Gray, fontWeight = FontWeight.Medium)
+                                Text("${allAuditLogs.size}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007A7E))
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFE0F7FA).copy(alpha = 0.5f),
+                            border = BorderStroke(1.dp, Color(0xFF80DEEA))
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Aktivitas Kasir", fontSize = 10.5.sp, color = Color(0xFF006064), fontWeight = FontWeight.Medium)
+                                Text("$kasirLogsCount", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF00838F))
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFEDE7F6).copy(alpha = 0.5f),
+                            border = BorderStroke(1.dp, Color(0xFFB39DDB))
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Aktivitas Admin", fontSize = 10.5.sp, color = Color(0xFF311B92), fontWeight = FontWeight.Medium)
+                                Text("$adminLogsCount", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF512DA8))
+                            }
+                        }
+                    }
+
+                    // Preview Latest Activity if exists
+                    if (latestLog != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFFAFAFA),
+                            border = BorderStroke(1.dp, Color(0xFFE0E0E0)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val isKasir = latestLog.actorRole.equals("KASIR", ignoreCase = true)
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = if (isKasir) Color(0xFFE0F2F1) else Color(0xFFEDE7F6)
+                                    ) {
+                                        Text(
+                                            text = if (isKasir) "KASIR: ${latestLog.actorName}" else "ADMIN: ${latestLog.actorName}",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isKasir) Color(0xFF007A7E) else Color(0xFF512DA8),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    val sdfDate = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("id", "ID"))
+                                    Text(
+                                        text = sdfDate.format(Date(latestLog.timestamp)),
+                                        fontSize = 10.5.sp,
+                                        color = Color.Gray,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                Text(
+                                    text = "${latestLog.targetItem}: ${latestLog.description}",
+                                    fontSize = 11.5.sp,
+                                    color = Color(0xFF333333),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Button(
+                        onClick = { viewModel.navigateTo(Screen.AUDIT_LOG) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(vertical = 10.dp)
+                    ) {
+                        Icon(imageVector = Icons.Default.HistoryEdu, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Buka Log Aktivitas Lengkap", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            // CARD 3: FITUR & PEMINDAI BARCODE
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -7182,7 +10499,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             )
                             Button(
                                 onClick = { showBluetoothDialogInSettings = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(imageVector = Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -7199,12 +10516,12 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column {
-                                    Text("Printer Aktif", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF2E7D32))
+                                    Text("Printer Aktif", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color(0xFF007A7E))
                                     Text(connectedPrinterName ?: "-", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 }
                                 TextButton(
                                     onClick = { showBluetoothDialogInSettings = true },
-                                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF2E7D32))
+                                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFF007A7E))
                                 ) {
                                     Text("Ganti Printer", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
@@ -7228,11 +10545,11 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                     onClick = { viewModel.setPrinterPaperSize("58mm") },
                                     modifier = Modifier.weight(1f),
                                     colors = CardDefaults.cardColors(
-                                        containerColor = if (printerPaperSize == "58mm") Color(0xFFE8F5E9) else Color.White
+                                        containerColor = if (printerPaperSize == "58mm") Color(0xFFE0F2F1) else Color.White
                                     ),
                                     border = BorderStroke(
                                         width = 1.5.dp,
-                                        color = if (printerPaperSize == "58mm") Color(0xFF2E7D32) else Color.LightGray.copy(alpha = 0.5f)
+                                        color = if (printerPaperSize == "58mm") Color(0xFF007A7E) else Color.LightGray.copy(alpha = 0.5f)
                                     ),
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
@@ -7245,7 +10562,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                             text = "58mm (Kecil)",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp,
-                                            color = if (printerPaperSize == "58mm") Color(0xFF1B5E20) else Color.Black
+                                            color = if (printerPaperSize == "58mm") Color(0xFF007A7E) else Color.Black
                                         )
                                         Text(
                                             text = "Kapasitas 32 karakter per baris",
@@ -7261,11 +10578,11 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                     onClick = { viewModel.setPrinterPaperSize("80mm") },
                                     modifier = Modifier.weight(1f),
                                     colors = CardDefaults.cardColors(
-                                        containerColor = if (printerPaperSize == "80mm") Color(0xFFE8F5E9) else Color.White
+                                        containerColor = if (printerPaperSize == "80mm") Color(0xFFE0F2F1) else Color.White
                                     ),
                                     border = BorderStroke(
                                         width = 1.5.dp,
-                                        color = if (printerPaperSize == "80mm") Color(0xFF2E7D32) else Color.LightGray.copy(alpha = 0.5f)
+                                        color = if (printerPaperSize == "80mm") Color(0xFF007A7E) else Color.LightGray.copy(alpha = 0.5f)
                                     ),
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
@@ -7278,7 +10595,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                             text = "80mm (Besar)",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp,
-                                            color = if (printerPaperSize == "80mm") Color(0xFF1B5E20) else Color.Black
+                                            color = if (printerPaperSize == "80mm") Color(0xFF007A7E) else Color.Black
                                         )
                                         Text(
                                             text = "Kapasitas 48 karakter per baris",
@@ -7295,9 +10612,9 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             Button(
                                 onClick = { viewModel.printTestReceipt(context) },
                                 modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE8F5E9), contentColor = Color(0xFF2E7D32)),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE0F2F1), contentColor = Color(0xFF007A7E)),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, Color(0xFF2E7D32).copy(alpha = 0.4f))
+                                border = BorderStroke(1.dp, Color(0xFF007A7E).copy(alpha = 0.4f))
                             ) {
                                 Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -7308,68 +10625,9 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
             }
 
-            // CARD 2: BACKUP & RESTORE DATABASE
-            if (loggedInUser?.isAdmin == true) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    shape = RoundedCornerShape(16.dp),
-                    elevation = CardDefaults.cardElevation(2.dp)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFF3E5F5)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CloudDownload,
-                                    contentDescription = null,
-                                    tint = Color(0xFF6A1B9A)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Backup & Restore DB", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                Text("Cadangkan atau pulihkan data JSON", fontSize = 12.sp, color = Color.Gray)
-                            }
-                        }
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = Color.LightGray.copy(alpha = 0.4f))
-
-                        Text(
-                            "Kelola cadangan database lokal toko Anda. Anda dapat mengekspor seluruh transaksi, katalog produk, dan laporan ke file JSON atau mengimpornya kembali.",
-                            fontSize = 12.sp,
-                            color = Color.DarkGray
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Button(
-                            onClick = { viewModel.navigateTo(Screen.BACKUP) },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6A1B9A)),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(imageVector = Icons.Default.Storage, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Buka Menu Backup DB", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            // CARD: PEMBARUAN APLIKASI (AUTO-UPDATE / GITHUB RELEASES)
-            val updateEndpointUrl by viewModel.updateEndpointUrl.collectAsStateWithLifecycle()
-            val isAutoCheckUpdate by viewModel.isAutoCheckUpdate.collectAsStateWithLifecycle()
+            // CARD: PEMBARUAN APLIKASI (AUTO-UPDATE)
             val updateCheckResult by viewModel.updateCheckResult.collectAsStateWithLifecycle()
             val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
-            var showEditEndpointDialog by remember { mutableStateOf(false) }
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -7396,8 +10654,8 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Pembaruan Aplikasi (Auto-Update)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text("Cek rilis terbaru via GitHub Release / Server URL", fontSize = 12.sp, color = Color.Gray)
+                            Text("Pembaruan Aplikasi", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("Pengecekan versi rilis terbaru secara otomatis", fontSize = 12.sp, color = Color.Gray)
                         }
                     }
 
@@ -7435,65 +10693,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                     tint = Color(0xFF2E7D32),
                                     modifier = Modifier.size(12.dp)
                                 )
-                                Text("Online / Ready", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Toggle Auto Check on Startup
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Periksa Otomatis Saat Buka Aplikasi", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            Text("Notifikasi otomatis jika versi baru tersedia di server", fontSize = 11.sp, color = Color.Gray)
-                        }
-                        Switch(
-                            checked = isAutoCheckUpdate,
-                            onCheckedChange = { viewModel.setAutoCheckUpdate(it) },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = Color(0xFF007A7E)
-                            )
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Endpoint URL info
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFFF9F9F9),
-                        border = BorderStroke(1.dp, Color.LightGray.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("URL Server / Endpoint Pembaruan:", fontSize = 11.sp, color = Color.Gray, fontWeight = FontWeight.Medium)
-                                Text(
-                                    text = updateEndpointUrl,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = Color(0xFF007A7E),
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            TextButton(
-                                onClick = { showEditEndpointDialog = true },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Text("Ubah", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007A7E))
+                                Text("Auto-Update Aktif", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
                             }
                         }
                     }
@@ -7522,7 +10722,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                                         Spacer(modifier = Modifier.height(8.dp))
                                         Button(
                                             onClick = { viewModel.openUpdateDialog() },
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100)),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                                             shape = RoundedCornerShape(8.dp),
                                             modifier = Modifier.fillMaxWidth(),
                                             contentPadding = PaddingValues(vertical = 4.dp)
@@ -7613,80 +10813,354 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
             }
 
-            // DIALOG UBAH ENDPOINT UPDATE URL
-            if (showEditEndpointDialog) {
-                var urlInput by remember { mutableStateOf(updateEndpointUrl) }
-                AlertDialog(
-                    onDismissRequest = { showEditEndpointDialog = false },
-                    title = { Text("Konfigurasi Endpoint Pembaruan", fontWeight = FontWeight.Bold) },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // CARD: BACKUP & SINKRONISASI DATA
+            val firebaseSyncStatus by viewModel.firebaseSyncStatus.collectAsStateWithLifecycle()
+            val isFirebaseSyncing by viewModel.isFirebaseSyncing.collectAsStateWithLifecycle()
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(16.dp),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFFFF3E0)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudSync,
+                                contentDescription = null,
+                                tint = Color(0xFFE65100)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Backup & Sinkronisasi Data", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("Cadangkan & pulihkan produk, kategori & transaksi", fontSize = 12.sp, color = Color.Gray)
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = Color.LightGray.copy(alpha = 0.4f))
+
+                    // Status
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFFFF8E1),
+                        border = BorderStroke(1.dp, Color(0xFFFFE082)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.CloudDone, contentDescription = null, tint = Color(0xFFE65100), modifier = Modifier.size(16.dp))
                             Text(
-                                text = "Masukkan URL JSON pembaruan atau URL API GitHub Releases:",
+                                text = "Status: $firebaseSyncStatus",
                                 fontSize = 12.sp,
-                                color = Color.DarkGray
+                                color = Color(0xFFE65100),
+                                fontWeight = FontWeight.Medium
                             )
-                            OutlinedTextField(
-                                value = urlInput,
-                                onValueChange = { urlInput = it },
-                                label = { Text("URL Endpoint") },
-                                placeholder = { Text("https://raw.githubusercontent.com/.../version.json") },
-                                singleLine = false,
-                                maxLines = 3,
-                                modifier = Modifier.fillMaxWidth()
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Backup manual button
+                    Button(
+                        onClick = {
+                            viewModel.backupAllDataToFirebase { success, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                        enabled = !isFirebaseSyncing,
+                        contentPadding = PaddingValues(vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (isFirebaseSyncing) "Sedang Mencadangkan..." else "Cadangkan Data Sekarang",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Restore on reinstall / ganti HP button
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.restoreAllDataFromFirebase { success, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFF007A7E)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF007A7E)),
+                        enabled = !isFirebaseSyncing,
+                        contentPadding = PaddingValues(vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (isFirebaseSyncing) "Sedang Memulihkan..." else "Pulihkan Semua Data Sekarang",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Clean duplicate products button
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.cleanupDuplicateProducts { deletedCount ->
+                                if (deletedCount > 0) {
+                                    Toast.makeText(context, "Berhasil membersihkan $deletedCount produk duplikat!", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "Tidak ada produk duplikat ditemukan. Data sudah rapi!", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFF007A7E)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF007A7E)),
+                        contentPadding = PaddingValues(vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            "Bersihkan Produk Duplikat",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Rapihkan Struktur Database Firebase
+                    Button(
+                        onClick = { showCleanupConfirmDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                        enabled = !isFirebaseSyncing,
+                        contentPadding = PaddingValues(vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (isFirebaseSyncing) "Sedang Merapikan Database..." else "Rapihkan Struktur Database Cloud",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            // CARD: RESET TOTAL TERJUAL
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(16.dp),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFE0F2F1)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                tint = Color(0xFF007A7E)
                             )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Reset Total Terjual", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF111D1D))
+                            Text("Atur ulang angka akumulasi penjualan produk menjadi nol (0)", fontSize = 12.sp, color = Color.Gray)
+                        }
+                    }
 
-                            Text("Preset URL Cepat:", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color.Gray)
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = Color.LightGray.copy(alpha = 0.4f))
 
+                    // Info box
+                    Surface(
+                        color = Color(0xFFF7FAFA),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFFB2DFDB)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        urlInput = "https://raw.githubusercontent.com/yudiprahara3/kasir-pos/main/version.json"
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                                Text("Akumulasi Terjual Saat Ini:", fontSize = 12.sp, color = Color.DarkGray)
+                                Surface(
+                                    color = if (totalSoldSum > 0) Color(0xFFE0F2F1) else Color(0xFFEEEEEE),
+                                    shape = RoundedCornerShape(6.dp)
                                 ) {
-                                    Text("GitHub Raw JSON", fontSize = 10.sp, maxLines = 1)
+                                    Text(
+                                        text = "$totalSoldSum Unit",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = if (totalSoldSum > 0) Color(0xFF007A7E) else Color.Gray,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Waktu Reset Terakhir:", fontSize = 11.5.sp, color = Color.Gray)
+                                Text(lastResetText, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = Color(0xFF424242))
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = "• Riwayat nota transaksi masa lalu tetap tersimpan aman dan tidak terhapus.\n• Fitur ini menyetel ulang akumulasi penjualan produk kembali ke 0 untuk memulai periode atau pembukuan baru.",
+                        fontSize = 11.sp,
+                        color = Color.Gray,
+                        lineHeight = 15.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Button(
+                        onClick = { showResetTotalSoldDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(vertical = 10.dp)
+                    ) {
+                        Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Reset Total Terjual Menjadi Nol", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            // CARD 4: OTORISASI MODE OFFLINE KASIR (ADMIN ONLY)
+            if (loggedInUser?.isAdmin == true) {
+                val todayOfflineCode by viewModel.todayOfflineAuthCode.collectAsStateWithLifecycle()
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(16.dp),
+                    elevation = CardDefaults.cardElevation(2.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFE0F2F1)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Key,
+                                    contentDescription = null,
+                                    tint = Color(0xFF007A7E)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Otorisasi Mode Offline Kasir", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text("Kode verifikasi untuk mengizinkan kasir saat tanpa internet", fontSize = 12.sp, color = Color.Gray)
+                            }
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = Color.LightGray.copy(alpha = 0.4f))
+
+                        Text(
+                            "Jika kasir mengalami putus koneksi internet, berikan kode dinamis hari ini atau gunakan PIN Admin:",
+                            fontSize = 12.sp,
+                            color = Color(0xFF424242)
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Surface(
+                            color = Color(0xFFF7FAFA),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFB2DFDB)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text("Kode Otorisasi Hari Ini:", fontSize = 11.sp, color = Color.Gray)
+                                    Text(
+                                        text = todayOfflineCode,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Black,
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                        color = Color(0xFF007A7E)
+                                    )
                                 }
 
                                 OutlinedButton(
                                     onClick = {
-                                        urlInput = "https://api.github.com/repos/yudiprahara3/kasir-pos/releases/latest"
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("Kode Offline", todayOfflineCode))
+                                        Toast.makeText(context, "Kode offline $todayOfflineCode disalin!", Toast.LENGTH_SHORT).show()
                                     },
-                                    modifier = Modifier.weight(1f),
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(34.dp)
                                 ) {
-                                    Text("GitHub Releases API", fontSize = 10.sp, maxLines = 1)
+                                    Text("Salin Kode", fontSize = 11.5.sp)
                                 }
                             }
                         }
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                if (urlInput.isNotBlank()) {
-                                    viewModel.setUpdateEndpointUrl(urlInput.trim())
-                                    showEditEndpointDialog = false
-                                    Toast.makeText(context, "URL pembaruan disimpan!", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
-                        ) {
-                            Text("Simpan")
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showEditEndpointDialog = false }) {
-                            Text("Batal")
-                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Text(
+                            "• Kasir juga bisa membuka kunci offline dengan memasukkan PIN Admin Anda.\n• Ketika perangkat online kembali, aplikasi akan otomatis menyinkronkan seluruh transaksi ke server.",
+                            fontSize = 11.sp,
+                            color = Color.Gray,
+                            lineHeight = 15.sp
+                        )
                     }
-                )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
             }
 
-            // CARD 4: LISENSI APLIKASI
+            // CARD 5: LISENSI APLIKASI
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -7771,12 +11245,16 @@ fun SettingsScreen(viewModel: CashierViewModel) {
 
                     Button(
                         onClick = {
+                            com.aaasolusi.gate.AaaSolusiGate.clearSavedSession(context)
                             LicenseManager.clearLicense(context)
-                            viewModel.navigateTo(Screen.LOGIN)
                             Toast.makeText(context, "Lisensi dihapus. Silakan login kembali.", Toast.LENGTH_SHORT).show()
+                            val hostActivity = context as? Activity
+                            if (hostActivity != null) {
+                                com.aaasolusi.gate.AaaSolusiGate.init(hostActivity)
+                            }
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB3261E)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -7786,7 +11264,11 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(40.dp))
+            Spacer(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .height(112.dp)
+            )
         }
     }
 
@@ -7836,7 +11318,7 @@ fun SettingsScreen(viewModel: CashierViewModel) {
                         showEditStoreDialog = false
                     }
                 }) {
-                    Text("Simpan", color = Color(0xFF00796B))
+                    Text("Simpan", color = Color(0xFF007A7E))
                 }
             },
             dismissButton = {
@@ -7846,6 +11328,466 @@ fun SettingsScreen(viewModel: CashierViewModel) {
             }
         )
     }
+
+    // DIALOG KONFIRMASI RAPIHKAN DATABASE CLOUD
+    if (showCleanupConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showCleanupConfirmDialog = false },
+            icon = { Icon(imageVector = Icons.Default.AutoFixHigh, contentDescription = null, tint = Color(0xFF007A7E), modifier = Modifier.size(32.dp)) },
+            title = { Text("Rapihkan Database Cloud?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Fitur ini akan merestrukturisasi dan merapikan database Cloud Server Anda menjadi 2 kumpulan terpadu & simpel:\n\n" +
+                    "1. /licenses/ -> Menyimpan lisensi & HWID secara terstandarisasi.\n" +
+                    "2. /stores/ -> Menyimpan katalog produk, pengajuan stok kasir, transaksi, dan setting usaha secara rapi.\n\n" +
+                    "Node-node liar/berantakan di root database akan dibersihkan secara aman. Lanjutkan proses perapihan?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCleanupConfirmDialog = false
+                        viewModel.cleanupAndRestructureFirebaseDatabase { success, msg ->
+                            cleanupResultDialogText = msg
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
+                ) {
+                    Text("Ya, Rapihkan Sekarang")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCleanupConfirmDialog = false }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+
+    // DIALOG HASIL PERAPIHAN DATABASE
+    if (cleanupResultDialogText != null) {
+        AlertDialog(
+            onDismissRequest = { cleanupResultDialogText = null },
+            icon = { Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF2E7D32), modifier = Modifier.size(32.dp)) },
+            title = { Text("Laporan Perapihan Database", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(cleanupResultDialogText ?: "")
+            },
+            confirmButton = {
+                Button(
+                    onClick = { cleanupResultDialogText = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
+                ) {
+                    Text("Tutup")
+                }
+            }
+        )
+    }
+
+    // DIALOG UBAH PIN ADMIN
+    if (showChangeAdminPinDialog) {
+        ChangeAdminPinDialog(
+            viewModel = viewModel,
+            onDismiss = { showChangeAdminPinDialog = false }
+        )
+    }
+
+    // DIALOG UBAH PIN KASIR
+    if (showChangeKasirPinDialog) {
+        ChangeKasirPinDialog(
+            viewModel = viewModel,
+            onDismiss = { showChangeKasirPinDialog = false }
+        )
+    }
+
+    // DIALOG KONFIRMASI RESET TOTAL TERJUAL
+    if (showResetTotalSoldDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetTotalSoldDialog = false },
+            icon = { Icon(imageVector = Icons.Default.Refresh, contentDescription = null, tint = Color(0xFF007A7E), modifier = Modifier.size(32.dp)) },
+            title = { Text("Reset Total Terjual ke Nol?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Apakah Anda yakin ingin mengatur ulang total terjual seluruh produk kembali menjadi 0 unit?\n\n" +
+                    "Catatan:\n" +
+                    "• Seluruh riwayat nota transaksi tetap tersimpan dengan aman di database.\n" +
+                    "• Angka akumulasi penjualan produk akan dimulai ulang dari 0 mulai dari saat ini."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetTotalSoldDialog = false
+                        viewModel.resetTotalSoldStats { success, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E))
+                ) {
+                    Text("Ya, Reset Menjadi Nol")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetTotalSoldDialog = false }) {
+                    Text("Batal", color = Color.Gray)
+                }
+            }
+        )
+    }
+}
+
+// ----------------------------------------------------
+// DIALOG UBAH PIN ADMIN & KASIR
+// ----------------------------------------------------
+@Composable
+fun ChangeAdminPinDialog(
+    viewModel: CashierViewModel,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var oldPinInput by remember { mutableStateOf("") }
+    var newPinInput by remember { mutableStateOf("") }
+    var confirmPinInput by remember { mutableStateOf("") }
+
+    var showOldPin by remember { mutableStateOf(false) }
+    var showNewPin by remember { mutableStateOf(false) }
+    var showConfirmPin by remember { mutableStateOf(false) }
+
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFEDE7F6)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = Color(0xFF512DA8),
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        },
+        title = {
+            Text(
+                text = "Ubah PIN Admin",
+                fontWeight = FontWeight.Bold,
+                fontSize = 17.sp,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Gunakan PIN baru minimal 4 digit angka untuk mengamankan akses Administrator.",
+                    fontSize = 12.sp,
+                    color = Color.DarkGray
+                )
+
+                if (errorMessage != null) {
+                    Surface(
+                        color = Color(0xFFFFEBEE),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, Color(0xFFEF5350)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.Error, contentDescription = null, tint = Color(0xFFC62828), modifier = Modifier.size(16.dp))
+                            Text(text = errorMessage!!, color = Color(0xFFC62828), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+
+                // PIN Lama
+                OutlinedTextField(
+                    value = oldPinInput,
+                    onValueChange = { if (it.all { c -> c.isDigit() }) oldPinInput = it },
+                    label = { Text("PIN Lama Admin") },
+                    placeholder = { Text("Masukkan PIN lama") },
+                    visualTransformation = if (showOldPin) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showOldPin = !showOldPin }) {
+                            Icon(
+                                imageVector = if (showOldPin) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showOldPin) "Sembunyikan PIN" else "Lihat PIN",
+                                tint = Color.Gray
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // PIN Baru
+                OutlinedTextField(
+                    value = newPinInput,
+                    onValueChange = { if (it.all { c -> c.isDigit() }) newPinInput = it },
+                    label = { Text("PIN Baru Admin") },
+                    placeholder = { Text("Minimal 4 digit angka") },
+                    visualTransformation = if (showNewPin) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showNewPin = !showNewPin }) {
+                            Icon(
+                                imageVector = if (showNewPin) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showNewPin) "Sembunyikan PIN" else "Lihat PIN",
+                                tint = Color.Gray
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Konfirmasi PIN Baru
+                OutlinedTextField(
+                    value = confirmPinInput,
+                    onValueChange = { if (it.all { c -> c.isDigit() }) confirmPinInput = it },
+                    label = { Text("Konfirmasi PIN Baru") },
+                    placeholder = { Text("Ulangi PIN baru") },
+                    visualTransformation = if (showConfirmPin) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showConfirmPin = !showConfirmPin }) {
+                            Icon(
+                                imageVector = if (showConfirmPin) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showConfirmPin) "Sembunyikan PIN" else "Lihat PIN",
+                                tint = Color.Gray
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    errorMessage = null
+                    val cleanOld = oldPinInput.trim()
+                    val cleanNew = newPinInput.trim()
+                    val cleanConfirm = confirmPinInput.trim()
+
+                    if (cleanOld.isBlank()) {
+                        errorMessage = "PIN Lama Admin wajib diisi!"
+                        return@Button
+                    }
+                    if (cleanNew.length < 4) {
+                        errorMessage = "PIN Baru minimal 4 digit angka!"
+                        return@Button
+                    }
+                    if (cleanNew != cleanConfirm) {
+                        errorMessage = "Konfirmasi PIN Baru tidak cocok!"
+                        return@Button
+                    }
+
+                    isLoading = true
+                    viewModel.changeAdminPin(cleanOld, cleanNew) { success, msg ->
+                        isLoading = false
+                        if (success) {
+                            Toast.makeText(context.applicationContext, msg, Toast.LENGTH_LONG).show()
+                            onDismiss()
+                        } else {
+                            errorMessage = msg
+                        }
+                    }
+                },
+                enabled = !isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text("Simpan PIN Baru")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal")
+            }
+        }
+    )
+}
+
+@Composable
+fun ChangeKasirPinDialog(
+    viewModel: CashierViewModel,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var newPinInput by remember { mutableStateOf("") }
+    var confirmPinInput by remember { mutableStateOf("") }
+    var showNewPin by remember { mutableStateOf(false) }
+    var showConfirmPin by remember { mutableStateOf(false) }
+
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFE0F2F1)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = null,
+                    tint = Color(0xFF007A7E),
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        },
+        title = {
+            Text(
+                text = "Ubah PIN Akun Kasir",
+                fontWeight = FontWeight.Bold,
+                fontSize = 17.sp,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Sebagai Admin, Anda dapat memperbarui PIN akun Kasir untuk kemudahan operasional kasir.",
+                    fontSize = 12.sp,
+                    color = Color.DarkGray
+                )
+
+                if (errorMessage != null) {
+                    Surface(
+                        color = Color(0xFFFFEBEE),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, Color(0xFFEF5350)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Default.Error, contentDescription = null, tint = Color(0xFFC62828), modifier = Modifier.size(16.dp))
+                            Text(text = errorMessage!!, color = Color(0xFFC62828), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+
+                // PIN Baru Kasir
+                OutlinedTextField(
+                    value = newPinInput,
+                    onValueChange = { if (it.all { c -> c.isDigit() }) newPinInput = it },
+                    label = { Text("PIN Baru Kasir") },
+                    placeholder = { Text("Minimal 4 digit angka") },
+                    visualTransformation = if (showNewPin) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showNewPin = !showNewPin }) {
+                            Icon(
+                                imageVector = if (showNewPin) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showNewPin) "Sembunyikan PIN" else "Lihat PIN",
+                                tint = Color.Gray
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Konfirmasi PIN Baru Kasir
+                OutlinedTextField(
+                    value = confirmPinInput,
+                    onValueChange = { if (it.all { c -> c.isDigit() }) confirmPinInput = it },
+                    label = { Text("Konfirmasi PIN Kasir") },
+                    placeholder = { Text("Ulangi PIN baru") },
+                    visualTransformation = if (showConfirmPin) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showConfirmPin = !showConfirmPin }) {
+                            Icon(
+                                imageVector = if (showConfirmPin) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showConfirmPin) "Sembunyikan PIN" else "Lihat PIN",
+                                tint = Color.Gray
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    errorMessage = null
+                    if (newPinInput.length < 4) {
+                        errorMessage = "PIN Kasir minimal 4 digit angka!"
+                        return@Button
+                    }
+                    if (newPinInput != confirmPinInput) {
+                        errorMessage = "Konfirmasi PIN Kasir tidak cocok!"
+                        return@Button
+                    }
+
+                    isLoading = true
+                    viewModel.changeKasirPin(newPinInput) { success, msg ->
+                        isLoading = false
+                        if (success) {
+                            Toast.makeText(context.applicationContext, msg, Toast.LENGTH_LONG).show()
+                            onDismiss()
+                        } else {
+                            errorMessage = msg
+                        }
+                    }
+                },
+                enabled = !isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text("Simpan PIN Kasir")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal")
+            }
+        }
+    )
 }
 
 // ----------------------------------------------------
@@ -8139,9 +12081,7 @@ fun ForgotPinWizardDialog(viewModel: CashierViewModel, onDismiss: () -> Unit) {
                                         dialogError = "Nomor Telepon bukan akun Administrator!"
                                         return@launch
                                     }
-                                    val hashedAdminPin = com.example.util.SecurityUtils.hashPin(adminPinInput)
-                                    val doubleHashedAdminPin = com.example.util.SecurityUtils.hashPin(hashedAdminPin)
-                                    if (adminUser.pin != hashedAdminPin && adminUser.pin != adminPinInput && adminUser.pin != doubleHashedAdminPin) {
+                                    if (!viewModel.verifyAdminPin(adminPinInput.trim())) {
                                         dialogError = "PIN Admin salah!"
                                         return@launch
                                     }
@@ -8346,9 +12286,10 @@ fun AdminScreen(viewModel: CashierViewModel) {
                                                 color = Color(0xFF1D1B20)
                                             )
                                             Text(
-                                                text = "PIN: ${user.pin} • ${if (user.isAdmin) "Admin" else "Kasir"}",
+                                                text = "Hak Akses: ${if (user.isAdmin) "Administrator" else "Kasir"} • PIN: ••••••",
                                                 fontSize = 12.sp,
-                                                color = Color.Gray
+                                                color = if (user.isAdmin) Color(0xFF007A7E) else Color.Gray,
+                                                fontWeight = FontWeight.Medium
                                             )
                                             if (user.storeName.isNotEmpty() || user.storeAddress.isNotEmpty()) {
                                                 Text(
@@ -8421,13 +12362,14 @@ fun AdminScreen(viewModel: CashierViewModel) {
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     // Reset Device Button
-                                    Button(
+                                    OutlinedButton(
                                         onClick = {
                                             viewModel.resetUserDeviceId(user)
                                             Toast.makeText(context, "ID Perangkat pengguna berhasil direset!", Toast.LENGTH_SHORT).show()
                                         },
                                         modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE0F7FA), contentColor = Color(0xFF006064)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF007A7E)),
+                                        border = BorderStroke(1.dp, Color(0xFF007A7E)),
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(vertical = 4.dp),
                                         enabled = user.deviceId != null
@@ -8443,7 +12385,7 @@ fun AdminScreen(viewModel: CashierViewModel) {
                                             editingUser = user
                                             editUsernameInput = user.username
                                             editPhoneInput = user.phone
-                                            editPinInput = user.pin
+                                            editPinInput = ""
                                             editStoreNameInput = user.storeName
                                             editStoreAddressInput = user.storeAddress
                                             editIsAdminToggle = user.isAdmin
@@ -8454,13 +12396,13 @@ fun AdminScreen(viewModel: CashierViewModel) {
                                             showEditDialog = true
                                         },
                                         modifier = Modifier
-                                            .background(Color(0xFFFFF3E0), shape = RoundedCornerShape(8.dp))
+                                            .background(Color(0xFFE0F2F1), shape = RoundedCornerShape(8.dp))
                                             .size(36.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Edit,
                                             contentDescription = "Edit",
-                                            tint = Color(0xFFE65100),
+                                            tint = Color(0xFF007A7E),
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -8473,7 +12415,7 @@ fun AdminScreen(viewModel: CashierViewModel) {
                                                 Toast.makeText(context, "Masa aktif ditambah 30 hari!", Toast.LENGTH_SHORT).show()
                                             },
                                             modifier = Modifier.weight(1f),
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFF3E0), contentColor = Color(0xFFE65100)),
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
                                             shape = RoundedCornerShape(8.dp),
                                             contentPadding = PaddingValues(vertical = 4.dp)
                                         ) {
@@ -8489,13 +12431,13 @@ fun AdminScreen(viewModel: CashierViewModel) {
                                                 Toast.makeText(context, "Pengguna berhasil dihapus!", Toast.LENGTH_SHORT).show()
                                             },
                                             modifier = Modifier
-                                                .background(Color(0xFFFFEBEE), shape = RoundedCornerShape(8.dp))
+                                                .background(Color(0xFFF1F5F9), shape = RoundedCornerShape(8.dp))
                                                 .size(36.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Delete,
                                                 contentDescription = "Hapus",
-                                                tint = Color(0xFFC62828),
+                                                tint = Color(0xFF007A7E),
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
@@ -8640,7 +12582,8 @@ fun AdminScreen(viewModel: CashierViewModel) {
     }
 
     // Edit User Dialog
-    if (showEditDialog && editingUser != null) {
+    val userToEdit = editingUser
+    if (showEditDialog && userToEdit != null) {
         AlertDialog(
             onDismissRequest = { showEditDialog = false },
             title = { Text("Edit Pengguna", fontWeight = FontWeight.Bold) },
@@ -8677,9 +12620,10 @@ fun AdminScreen(viewModel: CashierViewModel) {
                     OutlinedTextField(
                         value = editPinInput,
                         onValueChange = { editPinInput = it },
-                        label = { Text("PIN") },
-                        placeholder = { Text("Masukkan PIN") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        label = { Text("PIN Baru (Kosongkan jika tidak diubah)") },
+                        placeholder = { Text("Masukkan PIN baru (min 4 digit)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -8730,20 +12674,21 @@ fun AdminScreen(viewModel: CashierViewModel) {
                 Button(
                     onClick = {
                         editError = null
-                        if (editUsernameInput.isBlank() || editPhoneInput.isBlank() || editPinInput.isBlank() || editStoreNameInput.isBlank() || editStoreAddressInput.isBlank()) {
-                            editError = "Nama Pengguna, No telepon, PIN, Nama Toko, Alamat Toko wajib diisi!"
+                        if (editUsernameInput.isBlank() || editPhoneInput.isBlank() || editStoreNameInput.isBlank() || editStoreAddressInput.isBlank()) {
+                            editError = "Nama Pengguna, No telepon, Nama Toko, Alamat Toko wajib diisi!"
                             return@Button
                         }
-                        if (editPinInput.length < 4) {
-                            editError = "PIN minimal 4 digit!"
+                        if (editPinInput.isNotBlank() && editPinInput.length < 4) {
+                            editError = "PIN Baru minimal 4 digit!"
                             return@Button
                         }
+                        val finalPin = if (editPinInput.isNotBlank()) editPinInput else userToEdit.pin
                         val days = editActiveDaysInput.toIntOrNull() ?: 30
                         viewModel.updateUserDetails(
-                            oldUser = editingUser!!,
+                            oldUser = userToEdit,
                             newUsername = editUsernameInput,
                             newPhone = editPhoneInput,
-                            newPin = editPinInput,
+                            newPin = finalPin,
                             newStoreName = editStoreNameInput,
                             newStoreAddress = editStoreAddressInput,
                             newIsAdmin = editIsAdminToggle,
@@ -8770,3 +12715,4 @@ fun AdminScreen(viewModel: CashierViewModel) {
         )
     }
 }
+
