@@ -43,20 +43,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".ui.LicenseAuthActivity"
-            android:exported="true"
-            android:label="Aktivasi Lisensi"
-            android:windowSoftInputMode="adjustResize"
-            android:theme="@style/Theme.MyApplication" />
-
-        <activity
-            android:name=".ui.UniversalLicenseActivity"
-            android:exported="true"
-            android:label="Aktivasi Lisensi"
-            android:windowSoftInputMode="adjustResize"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
-
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -2,53 +2,50 @@ package com.example.util;
 
 import android.app.Activity;
 import android.content.Context;
-import android.content.Intent;
-import com.example.ui.UniversalLicenseActivity;
+import android.content.SharedPreferences;
+import com.aaasolusi.gate.AaaSolusiGate;
 
 /**
  * LicenseHook
  * 100% PURE JAVA (Zero Kotlin dependencies).
- * Aman dipanggil dari Smali di APK mana pun tanpa resiko NoClassDefFoundError atau Layar Blank Hitam!
+ * Delegates license gate handling directly to {@link AaaSolusiGate}.
  */
 public class LicenseHook {
 
     /**
-     * Toggle client-side login interface visibility (keep in sync with LicenseManager.ENABLE_LOGIN_INTERFACE).
-     * Pure Java so Smali callers stay safe with zero Kotlin dependencies.
+     * Toggle client-side legacy Compose login route (keep in sync with LicenseManager.ENABLE_LOGIN_INTERFACE).
+     * Active login/licensing is now handled exclusively by {@link AaaSolusiGate}.
      */
     public static final boolean ENABLE_LOGIN_INTERFACE = false;
 
-    /**
-     * Memeriksa lisensi perangkat.
-     * Jika lisensi belum aktif / expired:
-     * - Langsung mengarahkan ke UniversalLicenseActivity.
-     * - Menghentikan activity pemanggil (finish()).
-     * - Mengembalikan false.
-     *
-     * Jika lisensi aktif:
-     * - Mengembalikan true.
-     */
+    private static final String AKSYA_PREF = "aksya_license_prefs";
+    private static final String KEY_IS_LICENSED = "is_licensed";
+    private static final String KEY_LICENSE_KEY = "license_key";
+
     public static boolean checkLicense(Activity activity) {
         if (activity == null) return false;
         if (!ENABLE_LOGIN_INTERFACE) return true;
         try {
-            boolean valid = UniversalLicenseActivity.isLicenseValid(activity);
+            boolean valid = isLicensed(activity);
             if (!valid) {
-                Intent intent = new Intent(activity, UniversalLicenseActivity.class);
-                intent.putExtra(UniversalLicenseActivity.EXTRA_TARGET_ACTIVITY, activity.getClass().getName());
-                activity.startActivity(intent);
-                activity.finish();
+                AaaSolusiGate.init(activity);
                 return false;
             }
             return true;
         } catch (Exception e) {
-            e.printStackTrace();
             return true;
         }
     }
 
     public static boolean isLicensed(Context context) {
-        return UniversalLicenseActivity.isLicenseValid(context);
+        if (context == null) return false;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(AKSYA_PREF, Context.MODE_PRIVATE);
+            String savedKey = prefs.getString(KEY_LICENSE_KEY, "");
+            return prefs.getBoolean(KEY_IS_LICENSED, false) && savedKey != null && !savedKey.trim().isEmpty();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public static void requireLicense(Activity activity) {

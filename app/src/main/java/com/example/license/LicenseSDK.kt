@@ -3,12 +3,11 @@ package com.example.license
 import android.app.Activity
 import android.app.Application
 import android.content.Context
-import android.content.Intent
 import android.util.Log
+import com.aaasolusi.gate.AaaSolusiGate
 import com.example.repository.LicenseRepository
 import com.example.repository.LicenseRepositoryImpl
 import com.example.repository.LicenseValidationResult
-import com.example.ui.LicenseAuthActivity
 import com.example.util.LicenseExpiryManager
 import com.example.util.LicenseManager
 import kotlinx.coroutines.CoroutineScope
@@ -147,12 +146,10 @@ object LicenseSDK {
     }
 
     /**
-     * Membuka form aktivasi lisensi.
+     * Membuka gerbang aktivasi lisensi AaaSolusiGate.
      */
     @JvmStatic
     fun redirectToActivation(activity: Activity) {
-        val intent = Intent(activity, LicenseAuthActivity::class.java)
-        activity.startActivity(intent)
-        activity.finish()
+        AaaSolusiGate.init(activity)
     }
 }
