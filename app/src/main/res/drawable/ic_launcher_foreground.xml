@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_cashier_logo"
+        android:drawable="@drawable/ic_aksya_launcher_1798800706221"
         android:gravity="center" />
 </layer-list>
