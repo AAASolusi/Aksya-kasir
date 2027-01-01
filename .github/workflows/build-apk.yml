@@ -69,11 +69,41 @@ jobs:
             echo "Generated fallback debug.keystore"
           fi
 
+      - name: Prepare google-services.json
+        id: google_services
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        shell: bash
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "Using existing app/google-services.json from repository"
+            echo "skip_gs=false" >> "$GITHUB_OUTPUT"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d ' \t\r\n' | grep -q '^{'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              echo "Wrote app/google-services.json from GOOGLE_SERVICES_JSON secret (raw JSON)"
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n' | base64 -d > app/google-services.json
+              echo "Decoded app/google-services.json from GOOGLE_SERVICES_JSON secret (base64)"
+            fi
+            echo "skip_gs=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::app/google-services.json is missing in the repo; skipping processDebugGoogleServices (app connects to Firebase Realtime Database via REST). To include it, add secret GOOGLE_SERVICES_JSON in GitHub repo Settings -> Secrets and variables -> Actions."
+            echo "skip_gs=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Make gradlew executable
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        shell: bash
+        run: |
+          if [ "${{ steps.google_services.outputs.skip_gs }}" = "true" ]; then
+            mkdir -p app/build/generated/res/processDebugGoogleServices
+            ./gradlew :app:assembleDebug -x processDebugGoogleServices --stacktrace
+          else
+            ./gradlew :app:assembleDebug --stacktrace
+          fi
 
       - name: Prepare APK file
         id: meta
