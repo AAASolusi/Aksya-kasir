@@ -55,291 +55,223 @@ fun StockManagementScreen(viewModel: CashierViewModel) {
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = if (isAdmin) "Monitoring & Verifikasi Stok" else "Kelola & Koreksi Stok Kasir",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
-                            color = Color.White
-                        )
-                        Text(
-                            text = if (isAdmin) "Akun Administrator • Hak Akses Verifikasi" else "Akun Kasir • Edit Stok & Apply ke Admin",
-                            fontSize = 11.sp,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = { viewModel.navigateBack() }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Kembali",
-                            tint = Color.White
-                        )
-                    }
-                },
+            FrostedGlassTopBar(
+                title = if (isAdmin) "Stok & Opname" else "Kelola Stok",
+                subtitle = if (isAdmin) "Verifikasi, opname & monitoring" else "Input stok & ajukan ke admin",
+                onBack = { viewModel.navigateBack() },
                 actions = {
                     if (isAdmin) {
                         IconButton(onClick = { viewModel.navigateTo(com.example.Screen.AUDIT_LOG) }) {
                             Icon(
                                 imageVector = Icons.Default.HistoryEdu,
                                 contentDescription = "Log Audit Kasir",
-                                tint = Color.White
+                                tint = com.example.ui.theme.NavBarActiveContent
                             )
                         }
                     }
                     Surface(
-                        color = if (isAdmin) Color(0xFF004D40) else Color(0xFF0288D1),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.padding(end = 12.dp)
+                        color = if (isAdmin) com.example.ui.theme.TealTertiary else Color(0xFF0284C7),
+                        shape = CircleShape,
+                        modifier = Modifier.padding(end = 4.dp)
                     ) {
                         Text(
                             text = if (isAdmin) "ADMIN" else "KASIR",
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             fontWeight = FontWeight.Black,
                             color = Color.White,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF007A7E))
+                }
             )
         },
         contentWindowInsets = WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal
         )
     ) { innerPadding ->
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Tab Header Row
-            if (isAdmin) {
-                ScrollableTabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = Color.White,
-                    contentColor = Color(0xFF007A7E),
-                    edgePadding = 8.dp,
-                    indicator = { tabPositions ->
-                        TabRowDefaults.SecondaryIndicator(
-                            Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                            color = Color(0xFF007A7E)
-                        )
-                    }
-                ) {
-                    Tab(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "Verifikasi",
-                                    fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 13.sp
-                                )
-                                if (pendingCount > 0) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Surface(
-                                        color = Color(0xFFE65100),
-                                        shape = CircleShape,
-                                        modifier = Modifier.size(20.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = pendingCount.toString(),
-                                                color = Color.White,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    )
-                    Tab(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        text = {
-                            Text(
-                                "Rekomendasi Opname",
-                                fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 13.sp
-                            )
-                        }
-                    )
-                    Tab(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        text = {
-                            Text(
-                                "Monitoring Stok",
-                                fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 13.sp
-                            )
-                        }
-                    )
-                    Tab(
-                        selected = selectedTab == 3,
-                        onClick = { selectedTab = 3 },
-                        text = {
-                            Text(
-                                "Riwayat",
-                                fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 13.sp
-                            )
-                        }
-                    )
-                }
+            val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
+
+            data class StockTabItem(
+                val index: Int,
+                val label: String,
+                val icon: androidx.compose.ui.graphics.vector.ImageVector,
+                val testTag: String
+            )
+
+            val tabItems = if (isAdmin) {
+                listOf(
+                    StockTabItem(0, if (pendingCount > 0) "Verifikasi ($pendingCount)" else "Verifikasi", Icons.Default.FactCheck, "stok_tab_verifikasi"),
+                    StockTabItem(1, "Opname", Icons.Default.Checklist, "stok_tab_opname"),
+                    StockTabItem(2, "Monitor", Icons.Default.Inventory2, "stok_tab_monitor"),
+                    StockTabItem(3, "Riwayat", Icons.Default.History, "stok_tab_riwayat")
+                )
             } else {
-                ScrollableTabRow(
-                    selectedTabIndex = selectedTab,
-                    containerColor = Color.White,
-                    contentColor = Color(0xFF007A7E),
-                    edgePadding = 8.dp,
-                    indicator = { tabPositions ->
-                        TabRowDefaults.SecondaryIndicator(
-                            Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                            color = Color(0xFF007A7E)
+                listOf(
+                    StockTabItem(0, "Edit", Icons.Default.EditNote, "stok_tab_edit"),
+                    StockTabItem(1, "Masuk", Icons.Default.LocalShipping, "stok_tab_masuk"),
+                    StockTabItem(2, if (pendingCount > 0) "Riwayat ($pendingCount)" else "Riwayat", Icons.Default.History, "stok_tab_riwayat"),
+                    StockTabItem(3, "Katalog", Icons.Default.Inventory2, "stok_tab_katalog")
+                )
+            }
+
+            @Composable
+            fun ActiveTabContent() {
+                if (isAdmin) {
+                    when (selectedTab) {
+                        0 -> AdminStockVerificationTab(
+                            viewModel = viewModel,
+                            pendingRequests = pendingIncomingRequests
+                        )
+                        1 -> StockOpnameRecommendationTab(
+                            viewModel = viewModel,
+                            products = products,
+                            categories = categories
+                        )
+                        2 -> StockMonitoringTab(
+                            viewModel = viewModel,
+                            products = products,
+                            categories = categories,
+                            isAdmin = true,
+                            variants = allVariants
+                        )
+                        3 -> IncomingStockHistoryTab(
+                            viewModel = viewModel,
+                            requests = allIncomingRequests
                         )
                     }
-                ) {
-                    Tab(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    "Edit Stok Kelolaan",
-                                    fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 13.sp
-                                )
+                } else {
+                    when (selectedTab) {
+                        0 -> KasirManageStockPerProductTab(
+                            viewModel = viewModel,
+                            products = products,
+                            categories = categories,
+                            pendingRequests = pendingIncomingRequests,
+                            onNavigateToHistory = {
+                                selectedTab = 2
                             }
-                        }
-                    )
-                    Tab(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    "Barang Masuk Supplier",
-                                    fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 13.sp
-                                )
+                        )
+                        1 -> KasirInputStockTab(
+                            viewModel = viewModel,
+                            products = products,
+                            onSubmitted = {
+                                selectedTab = 2
                             }
-                        }
-                    )
-                    Tab(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    "Riwayat Pengajuan",
-                                    fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 13.sp
-                                )
-                                if (pendingCount > 0) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Surface(
-                                        color = Color(0xFFE65100),
-                                        shape = CircleShape,
-                                        modifier = Modifier.size(18.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Text(
-                                                text = pendingCount.toString(),
-                                                color = Color.White,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    )
-                    Tab(
-                        selected = selectedTab == 3,
-                        onClick = { selectedTab = 3 },
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Inventory2, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    "Katalog Inventaris",
-                                    fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Normal,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
-                    )
+                        )
+                        2 -> IncomingStockHistoryTab(
+                            viewModel = viewModel,
+                            requests = allIncomingRequests
+                        )
+                        3 -> StockMonitoringTab(
+                            viewModel = viewModel,
+                            products = products,
+                            categories = categories,
+                            isAdmin = false,
+                            variants = allVariants
+                        )
+                    }
                 }
             }
 
-            // Tab Content
-            if (isAdmin) {
-                when (selectedTab) {
-                    0 -> AdminStockVerificationTab(
-                        viewModel = viewModel,
-                        pendingRequests = pendingIncomingRequests
-                    )
-                    1 -> StockOpnameRecommendationTab(
-                        viewModel = viewModel,
-                        products = products,
-                        categories = categories
-                    )
-                    2 -> StockMonitoringTab(
-                        viewModel = viewModel,
-                        products = products,
-                        categories = categories,
-                        isAdmin = true,
-                        variants = allVariants
-                    )
-                    3 -> IncomingStockHistoryTab(
-                        viewModel = viewModel,
-                        requests = allIncomingRequests
-                    )
+            if (isLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 12.dp, end = 4.dp, top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Left Frosted Sidebar Navigation
+                    Column(
+                        modifier = Modifier
+                            .width(190.dp)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .navigationBarsPadding()
+                            .padding(bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FrostedGlassCard(
+                            tinted = true,
+                            shape = RoundedCornerShape(18.dp),
+                            elevation = 4.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = if (isAdmin) "MODE ADMIN" else "MODE KASIR",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = com.example.ui.theme.NavBarActiveContent,
+                                    letterSpacing = 0.8.sp
+                                )
+                                Text(
+                                    text = "${products.size} produk • $pendingCount pending",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = com.example.ui.theme.GlassTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        tabItems.forEach { item ->
+                            FrostedCapsuleChip(
+                                label = item.label,
+                                selected = selectedTab == item.index,
+                                onClick = { selectedTab = item.index },
+                                icon = item.icon,
+                                testTag = item.testTag,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    // Right Full-Height Active Tab Content
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        ActiveTabContent()
+                    }
                 }
             } else {
-                when (selectedTab) {
-                    0 -> KasirManageStockPerProductTab(
-                        viewModel = viewModel,
-                        products = products,
-                        categories = categories,
-                        pendingRequests = pendingIncomingRequests,
-                        onNavigateToHistory = {
-                            selectedTab = 2 // Switch to history tab!
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Frosted Capsule Tab Strip (concise labels prevent truncation on compact screens)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        tabItems.forEach { item ->
+                            FrostedCapsuleChip(
+                                label = item.label,
+                                selected = selectedTab == item.index,
+                                onClick = { selectedTab = item.index },
+                                icon = item.icon,
+                                testTag = item.testTag
+                            )
                         }
-                    )
-                    1 -> KasirInputStockTab(
-                        viewModel = viewModel,
-                        products = products,
-                        onSubmitted = {
-                            selectedTab = 2 // Switch to history tab after submission!
-                        }
-                    )
-                    2 -> IncomingStockHistoryTab(
-                        viewModel = viewModel,
-                        requests = allIncomingRequests
-                    )
-                    3 -> StockMonitoringTab(
-                        viewModel = viewModel,
-                        products = products,
-                        categories = categories,
-                        isAdmin = false,
-                        variants = allVariants
-                    )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        ActiveTabContent()
+                    }
                 }
             }
         }

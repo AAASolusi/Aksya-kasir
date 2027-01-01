@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,8 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -72,6 +75,7 @@ import com.example.formatDateTime
 import com.example.formatRupiah
 import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.GlassDangerBg
+import com.example.ui.theme.GlassDangerBorder
 import com.example.ui.theme.GlassDangerContent
 import com.example.ui.theme.GlassDivider
 import com.example.ui.theme.GlassPillSurface
@@ -254,136 +258,302 @@ fun LaporanScreen(viewModel: CashierViewModel) {
                 ReportSummarySkeleton()
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = 16.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                Spacer(modifier = Modifier.height(6.dp))
+            var reportStartDateMillis by remember {
+                mutableStateOf(ReportDateRangeHelper.normalizeStartOfDay(System.currentTimeMillis()))
+            }
+            var reportEndDateMillis by remember {
+                mutableStateOf(ReportDateRangeHelper.normalizeStartOfDay(System.currentTimeMillis()))
+            }
+            var isCustomRangeSelected by remember { mutableStateOf(false) }
+            var showRangePickerDialog by remember { mutableStateOf(false) }
+            var showPdfMenu by remember { mutableStateOf(false) }
+            var showAllReportActivities by remember { mutableStateOf(false) }
 
-                // Period Filter Capsules
+            val idLocale = Locale("id", "ID")
+            val sdfReportDate = remember { SimpleDateFormat("dd/MM/yyyy", idLocale) }
+            val sdfMonthYear = remember { SimpleDateFormat("MMM yyyy", idLocale) }
+
+            val effectiveStartMillis = if (isCustomRangeSelected) reportStartDateMillis else periodStart
+            val effectiveEndMillis = if (isCustomRangeSelected) reportEndDateMillis else periodEnd
+            val rangeStartInclusive = remember(effectiveStartMillis) {
+                ReportDateRangeHelper.normalizeStartOfDay(effectiveStartMillis)
+            }
+            val rangeEndInclusive = remember(effectiveEndMillis) {
+                ReportDateRangeHelper.normalizeEndOfDayInclusive(effectiveEndMillis)
+            }
+            val selectedRangeDays = remember(rangeStartInclusive, rangeEndInclusive) {
+                ReportDateRangeHelper.calculateInclusiveDays(rangeStartInclusive, rangeEndInclusive)
+            }
+            val isMultiDayRange = selectedRangeDays > 1
+
+            val selectedRangeTxs = remember(txs, rangeStartInclusive, rangeEndInclusive) {
+                txs.filter { it.timestamp in rangeStartInclusive..rangeEndInclusive }
+            }
+            val selectedRangeExpenses = remember(expenses, rangeStartInclusive, rangeEndInclusive) {
+                expenses.filter { it.timestamp in rangeStartInclusive..rangeEndInclusive }
+            }
+
+            val rangeSales = remember(selectedRangeTxs) {
+                selectedRangeTxs.filter { it.paymentStatus == "LUNAS" || it.paymentStatus == "DP" }.sumOf { it.totalAmount }
+            }
+            val rangeExpensesTotal = remember(selectedRangeExpenses) {
+                selectedRangeExpenses.sumOf { it.amount }
+            }
+            val rangeNetProfit = rangeSales - rangeExpensesTotal
+
+            if (showRangePickerDialog) {
+                ReportDateRangePickerDialog(
+                    initialStartMillis = reportStartDateMillis,
+                    initialEndMillis = reportEndDateMillis,
+                    onDismiss = { showRangePickerDialog = false },
+                    onConfirm = { pickedStart, pickedEnd ->
+                        val clamped = ReportDateRangeHelper.clampRangeToMaxDays(pickedStart, pickedEnd)
+                        reportStartDateMillis = clamped.first
+                        reportEndDateMillis = clamped.second
+                        isCustomRangeSelected = true
+                        showRangePickerDialog = false
+                    }
+                )
+            }
+
+            val reportDateLabel = if (isMultiDayRange) {
+                "${sdfReportDate.format(Date(rangeStartInclusive))} - ${sdfReportDate.format(Date(rangeEndInclusive))}"
+            } else {
+                sdfReportDate.format(Date(rangeStartInclusive))
+            }
+
+            val sourceTxsForList = if (!showAllReportActivities) selectedRangeTxs else txs
+            val sourceExpensesForList = if (!showAllReportActivities) selectedRangeExpenses else expenses
+            val activities = (
+                sourceTxsForList.map { ActivityItem(it.id, it.customerName, it.totalAmount, it.timestamp, true) } +
+                    sourceExpensesForList.map { ActivityItem(it.description, "Toko", it.amount, it.timestamp, false) }
+                ).sortedByDescending { it.timestamp }
+            val closedShifts = remember(allShifts) { allShifts.filter { it.isClosed } }
+
+            @Composable
+            fun PeriodFilterRow(modifier: Modifier = Modifier) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
+                    modifier = modifier
                         .horizontalScroll(rememberScrollState())
                         .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     listOf(
                         LaporanPeriod.HARI_INI to "Hari Ini",
-                        LaporanPeriod.MINGGU_INI to "Minggu Ini",
-                        LaporanPeriod.BULAN_INI to "Bulan Ini"
+                        LaporanPeriod.MINGGU_INI to "Minggu",
+                        LaporanPeriod.BULAN_INI to "Bulan"
                     ).forEach { (period, label) ->
                         FrostedCapsuleChip(
                             label = label,
-                            selected = selectedPeriod == period,
-                            onClick = { selectedPeriod = period },
+                            selected = !isCustomRangeSelected && selectedPeriod == period,
+                            onClick = {
+                                isCustomRangeSelected = false
+                                selectedPeriod = period
+                            },
                             testTag = "laporan_period_${period.name.lowercase()}"
                         )
+                    }
+                    FrostedCapsuleChip(
+                        label = if (isCustomRangeSelected) "$selectedRangeDays Hr" else "Rentang",
+                        selected = isCustomRangeSelected,
+                        onClick = { showRangePickerDialog = true },
+                        icon = Icons.Default.CalendarMonth,
+                        testTag = "pilih_tanggal_laporan_button"
+                    )
+                }
+            }
+
+            @Composable
+            fun ActionButtonsRow(equalWeight: Boolean, modifier: Modifier = Modifier) {
+                Row(
+                    modifier = modifier,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = {
+                            viewModel.printDailyReport(context, rangeStartInclusive, rangeEndInclusive)
+                        },
+                        modifier = (if (equalWeight) Modifier.weight(1f) else Modifier)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("cetak_laporan_button"),
+                        colors = ButtonDefaults.buttonColors(containerColor = TealPrimary),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Cetak",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1
+                        )
+                    }
+
+                    Box(modifier = if (equalWeight) Modifier.weight(1f) else Modifier) {
+                        OutlinedButton(
+                            onClick = { showPdfMenu = true },
+                            modifier = (if (equalWeight) Modifier.fillMaxWidth() else Modifier)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("ekspor_pdf_laporan_button"),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = NavBarActiveContent),
+                            border = BorderStroke(1.dp, NavBarPillBorder),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Ekspor PDF",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showPdfMenu,
+                            onDismissRequest = { showPdfMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isMultiDayRange) "PDF Rentang ($selectedRangeDays Hari)" else "PDF Harian",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
+                                    )
+                                },
+                                modifier = Modifier.testTag("pdf_harian_rentang_button"),
+                                onClick = {
+                                    showPdfMenu = false
+                                    exportReportToPdf(
+                                        context = context,
+                                        isMonthly = false,
+                                        transactions = selectedRangeTxs,
+                                        expenses = selectedRangeExpenses,
+                                        storeConfig = viewModel.storeConfig.value,
+                                        startDateMillis = rangeStartInclusive,
+                                        endDateMillis = rangeEndInclusive
+                                    )
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    val (mStart, _) = ReportDateRangeHelper.getFullMonthBounds(rangeStartInclusive)
+                                    Text(
+                                        text = "PDF Bulan (${sdfMonthYear.format(Date(mStart))})",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
+                                    )
+                                },
+                                modifier = Modifier.testTag("pdf_bulanan_button"),
+                                onClick = {
+                                    showPdfMenu = false
+                                    val (monthStart, monthEndInclusive) = ReportDateRangeHelper.getFullMonthBounds(rangeStartInclusive)
+                                    val monthlyTxs = txs.filter { it.timestamp in monthStart..monthEndInclusive }
+                                    val monthlyExpenses = expenses.filter { it.timestamp in monthStart..monthEndInclusive }
+                                    exportReportToPdf(
+                                        context = context,
+                                        isMonthly = true,
+                                        transactions = monthlyTxs,
+                                        expenses = monthlyExpenses,
+                                        storeConfig = viewModel.storeConfig.value,
+                                        startDateMillis = monthStart,
+                                        endDateMillis = monthEndInclusive
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            @Composable
+            fun MetricCardsAndProfit() {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FrostedGlassCard(
+                        backgroundColor = GlassSuccessBg,
+                        borderColorEnd = GlassSuccessBorder,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = "Pendapatan",
+                                fontSize = 11.5.sp,
+                                color = GlassTextSecondary,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = formatRupiah(rangeSales),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Black,
+                                color = GlassSuccessContent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    FrostedGlassCard(
+                        backgroundColor = GlassDangerBg,
+                        borderColorEnd = GlassDangerBorder,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = "Pengeluaran",
+                                fontSize = 11.5.sp,
+                                color = GlassTextSecondary,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = formatRupiah(rangeExpensesTotal),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Black,
+                                color = GlassDangerContent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Summary Metric Frosted Cards
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                FrostedGlassCard(
+                    tinted = true,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    FrostedGlassCard(
-                        tinted = true,
-                        shape = RoundedCornerShape(22.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Total Penjualan",
-                                    fontSize = 11.5.sp,
-                                    color = GlassTextSecondary,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                FrostedIconBadge(
-                                    icon = Icons.Default.TrendingUp,
-                                    tint = TealPrimary,
-                                    containerColor = Color.White.copy(alpha = 0.85f),
-                                    size = 28.dp,
-                                    iconSize = 16.dp,
-                                    shape = CircleShape
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = formatRupiah(periodSales),
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Black,
-                                color = TealTertiary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = "LABA BERSIH",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = NavBarActiveContent,
+                                letterSpacing = 1.sp
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
                             Surface(
                                 shape = CircleShape,
-                                color = GlassSuccessBg,
-                                border = BorderStroke(0.6.dp, GlassSuccessBorder)
+                                color = Color.White.copy(alpha = 0.85f),
+                                border = BorderStroke(0.6.dp, NavBarPillBorder)
                             ) {
                                 Text(
-                                    text = "Aktif",
-                                    fontSize = 10.sp,
-                                    color = GlassSuccessContent,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    FrostedGlassCard(
-                        shape = RoundedCornerShape(22.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Jumlah Transaksi",
-                                    fontSize = 11.5.sp,
-                                    color = GlassTextSecondary,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                FrostedIconBadge(
-                                    icon = Icons.Default.ReceiptLong,
-                                    tint = NavBarActiveContent,
-                                    containerColor = GlassPillSurface,
-                                    size = 28.dp,
-                                    iconSize = 16.dp,
-                                    shape = CircleShape
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "$periodTxCount",
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Black,
-                                color = GlassTextPrimary
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = GlassPillSurface,
-                                border = BorderStroke(0.6.dp, GlassBorderSubtle)
-                            ) {
-                                Text(
-                                    text = "$periodTxCount Transaksi",
+                                    text = "${selectedRangeTxs.size} transaksi",
                                     fontSize = 10.sp,
                                     color = NavBarActiveContent,
                                     fontWeight = FontWeight.Bold,
@@ -391,12 +561,28 @@ fun LaporanScreen(viewModel: CashierViewModel) {
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = formatRupiah(rangeNetProfit),
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (rangeNetProfit >= 0) TealTertiary else GlassDangerContent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = reportDateLabel,
+                            fontSize = 11.sp,
+                            color = GlassTextSecondary,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Sales Chart Card
+            @Composable
+            fun ChartAndCategoriesSection(chartHeightDp: Int) {
                 FrostedGlassCard(
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -404,22 +590,26 @@ fun LaporanScreen(viewModel: CashierViewModel) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         FrostedSectionHeader(
                             title = "Grafik Penjualan",
-                            subtitle = "Tren omzet periode terpilih"
+                            subtitle = when {
+                                isCustomRangeSelected -> "Periode $reportDateLabel"
+                                selectedPeriod == LaporanPeriod.HARI_INI -> "Kumulatif hari ini"
+                                selectedPeriod == LaporanPeriod.MINGGU_INI -> "Per hari minggu ini"
+                                else -> "Per minggu bulan ini"
+                            }
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
                         SalesLineChart(
                             points = chartPoints,
                             labels = chartLabels,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(190.dp)
+                                .height(chartHeightDp.dp)
                         )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Category Sales Card
                 FrostedGlassCard(
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -451,15 +641,19 @@ fun LaporanScreen(viewModel: CashierViewModel) {
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = item.categoryName,
+                                            text = "${item.categoryName} (${item.percentage}%)",
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 13.sp,
-                                            color = GlassTextPrimary
+                                            color = GlassTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = "${item.percentage}%",
+                                            text = formatRupiah(item.totalAmount),
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
+                                            fontSize = 12.5.sp,
                                             color = NavBarActiveContent
                                         )
                                     }
@@ -482,242 +676,16 @@ fun LaporanScreen(viewModel: CashierViewModel) {
                                                     .background(item.barColor)
                                             )
                                         }
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.CenterEnd)
-                                                .padding(end = 6.dp)
-                                                .size(4.dp)
-                                                .clip(CircleShape)
-                                                .background(item.barColor.copy(alpha = 0.45f))
-                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(20.dp))
-
-                var reportStartDateMillis by remember {
-                    mutableStateOf(ReportDateRangeHelper.normalizeStartOfDay(System.currentTimeMillis()))
-                }
-                var reportEndDateMillis by remember {
-                    mutableStateOf(ReportDateRangeHelper.normalizeStartOfDay(System.currentTimeMillis()))
-                }
-                var showRangePickerDialog by remember { mutableStateOf(false) }
-
-                val idLocale = Locale("id", "ID")
-                val sdfReportDate = remember { SimpleDateFormat("dd/MM/yyyy", idLocale) }
-                val sdfMonthYear = remember { SimpleDateFormat("MMM yyyy", idLocale) }
-
-                val selectedRangeDays = remember(reportStartDateMillis, reportEndDateMillis) {
-                    ReportDateRangeHelper.calculateInclusiveDays(reportStartDateMillis, reportEndDateMillis)
-                }
-                val isMultiDayRange = selectedRangeDays > 1
-
-                val rangeStartInclusive = remember(reportStartDateMillis) {
-                    ReportDateRangeHelper.normalizeStartOfDay(reportStartDateMillis)
-                }
-                val rangeEndInclusive = remember(reportEndDateMillis) {
-                    ReportDateRangeHelper.normalizeEndOfDayInclusive(reportEndDateMillis)
-                }
-
-                val selectedRangeTxs = remember(txs, rangeStartInclusive, rangeEndInclusive) {
-                    txs.filter { it.timestamp in rangeStartInclusive..rangeEndInclusive }
-                }
-                val selectedRangeExpenses = remember(expenses, rangeStartInclusive, rangeEndInclusive) {
-                    expenses.filter { it.timestamp in rangeStartInclusive..rangeEndInclusive }
-                }
-
-                val rangeSales = remember(selectedRangeTxs) {
-                    selectedRangeTxs.filter { it.paymentStatus == "LUNAS" }.sumOf { it.totalAmount }
-                }
-                val rangeExpensesTotal = remember(selectedRangeExpenses) {
-                    selectedRangeExpenses.sumOf { it.amount }
-                }
-                val rangeNetProfit = rangeSales - rangeExpensesTotal
-
-                if (showRangePickerDialog) {
-                    ReportDateRangePickerDialog(
-                        initialStartMillis = reportStartDateMillis,
-                        initialEndMillis = reportEndDateMillis,
-                        onDismiss = { showRangePickerDialog = false },
-                        onConfirm = { pickedStart, pickedEnd ->
-                            val clamped = ReportDateRangeHelper.clampRangeToMaxDays(pickedStart, pickedEnd)
-                            reportStartDateMillis = clamped.first
-                            reportEndDateMillis = clamped.second
-                            showRangePickerDialog = false
-                        }
-                    )
-                }
-
-                val reportDateLabel = if (isMultiDayRange) {
-                    "${sdfReportDate.format(Date(reportStartDateMillis))} - ${sdfReportDate.format(Date(reportEndDateMillis))} ($selectedRangeDays Hari)"
-                } else {
-                    sdfReportDate.format(Date(reportStartDateMillis))
-                }
-
-                FrostedSectionHeader(
-                    title = "Ringkasan Laporan",
-                    subtitle = "Tanggal: $reportDateLabel",
-                    trailing = {
-                        TextButton(
-                            onClick = { showRangePickerDialog = true },
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("pilih_tanggal_laporan_button"),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CalendarMonth,
-                                contentDescription = "Pilih rentang tanggal",
-                                modifier = Modifier.size(16.dp),
-                                tint = TealPrimary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Pilih Tanggal", fontSize = 12.sp, color = TealPrimary, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            viewModel.printDailyReport(context, reportStartDateMillis, reportEndDateMillis)
-                        },
-                        modifier = Modifier
-                            .weight(1.2f)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("cetak_laporan_button"),
-                        colors = ButtonDefaults.buttonColors(containerColor = TealPrimary),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isMultiDayRange) "Cetak ($selectedRangeDays Hr)" else "Cetak",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            maxLines = 1
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            exportReportToPdf(
-                                context = context,
-                                isMonthly = false,
-                                transactions = selectedRangeTxs,
-                                expenses = selectedRangeExpenses,
-                                storeConfig = viewModel.storeConfig.value,
-                                startDateMillis = rangeStartInclusive,
-                                endDateMillis = rangeEndInclusive
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("pdf_harian_rentang_button"),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NavBarActiveContent),
-                        border = BorderStroke(1.dp, NavBarPillBorder),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                    ) {
-                        Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (isMultiDayRange) "PDF ($selectedRangeDays Hr)" else "PDF Harian",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            maxLines = 1
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            val (monthStart, monthEndInclusive) = ReportDateRangeHelper.getFullMonthBounds(reportStartDateMillis)
-                            val monthlyTxs = txs.filter { it.timestamp in monthStart..monthEndInclusive }
-                            val monthlyExpenses = expenses.filter { it.timestamp in monthStart..monthEndInclusive }
-                            exportReportToPdf(
-                                context = context,
-                                isMonthly = true,
-                                transactions = monthlyTxs,
-                                expenses = monthlyExpenses,
-                                storeConfig = viewModel.storeConfig.value,
-                                startDateMillis = monthStart,
-                                endDateMillis = monthEndInclusive
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("pdf_bulanan_button"),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NavBarActiveContent),
-                        border = BorderStroke(1.dp, NavBarPillBorder),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                    ) {
-                        Icon(imageVector = Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "PDF Bulan",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                val fullMonthInfo = remember(reportStartDateMillis) {
-                    val (mStart, mEnd) = ReportDateRangeHelper.getFullMonthBounds(reportStartDateMillis)
-                    val lastDayNum = ReportDateRangeHelper.calculateInclusiveDays(mStart, mEnd)
-                    "PDF Bulanan mencakup full tgl 1 – $lastDayNum ${sdfMonthYear.format(Date(mStart))}"
-                }
-                Text(
-                    text = fullMonthInfo,
-                    fontSize = 11.sp,
-                    color = GlassTextSecondary,
-                    modifier = Modifier.padding(bottom = 10.dp)
-                )
-
-                // Period Summary Card
-                FrostedGlassCard(
-                    shape = RoundedCornerShape(22.dp),
-                    tinted = true,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "Ringkasan Periode ($reportDateLabel)",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = NavBarActiveContent
-                        )
-                        LaporanSummaryRow(title = "Total Pendapatan Bersih", value = formatRupiah(rangeSales), color = GlassSuccessContent)
-                        LaporanSummaryRow(title = "Total Pengeluaran Toko", value = formatRupiah(rangeExpensesTotal), color = GlassDangerContent)
-                        HorizontalDivider(color = GlassDivider)
-                        LaporanSummaryRow(
-                            title = "Keuntungan Bersih",
-                            value = formatRupiah(rangeNetProfit),
-                            color = if (rangeNetProfit >= 0) TealTertiary else GlassDangerContent,
-                            bold = true
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                var showAllReportActivities by remember { mutableStateOf(false) }
-
+            @Composable
+            fun ActivitiesAndShiftHistorySection() {
                 FrostedSectionHeader(
                     title = if (!showAllReportActivities) "Aktivitas Periode" else "Semua Aktivitas Keuangan",
                     subtitle = if (!showAllReportActivities) reportDateLabel else "Seluruh catatan pemasukan & pengeluaran"
@@ -745,13 +713,6 @@ fun LaporanScreen(viewModel: CashierViewModel) {
                         testTag = "laporan_filter_semua_chip"
                     )
                 }
-
-                val sourceTxsForList = if (!showAllReportActivities) selectedRangeTxs else txs
-                val sourceExpensesForList = if (!showAllReportActivities) selectedRangeExpenses else expenses
-                val activities = (
-                    sourceTxsForList.map { ActivityItem(it.id, it.customerName, it.totalAmount, it.timestamp, true) } +
-                        sourceExpensesForList.map { ActivityItem(it.description, "Toko", it.amount, it.timestamp, false) }
-                    ).sortedByDescending { it.timestamp }
 
                 if (activities.isEmpty()) {
                     FrostedGlassCard(
@@ -830,8 +791,6 @@ fun LaporanScreen(viewModel: CashierViewModel) {
 
                 Spacer(modifier = Modifier.height(22.dp))
 
-                // Always show closed shifts history regardless of whether the selected range has activities
-                val closedShifts = remember(allShifts) { allShifts.filter { it.isClosed } }
                 FrostedSectionHeader(
                     title = "Riwayat Tutup Hari (${closedShifts.size})",
                     subtitle = "Arsip rekonsiliasi & settlement kasir"
@@ -964,12 +923,91 @@ fun LaporanScreen(viewModel: CashierViewModel) {
                         }
                     }
                 }
+            }
 
-                Spacer(
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .height(116.dp)
-                )
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 16.dp)
+            ) {
+                val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
+
+                if (isLandscape) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Top Unified Filter & Actions Bar
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PeriodFilterRow(modifier = Modifier.weight(1f))
+                            ActionButtonsRow(equalWeight = false)
+                        }
+
+                        // Two Independent Scrollable Analytics Columns
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                MetricCardsAndProfit()
+                                Spacer(modifier = Modifier.height(14.dp))
+                                ChartAndCategoriesSection(chartHeightDp = 165)
+                                Spacer(
+                                    modifier = Modifier
+                                        .navigationBarsPadding()
+                                        .height(104.dp)
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                ActivitiesAndShiftHistorySection()
+                                Spacer(
+                                    modifier = Modifier
+                                        .navigationBarsPadding()
+                                        .height(104.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        PeriodFilterRow(modifier = Modifier.fillMaxWidth())
+                        Spacer(modifier = Modifier.height(10.dp))
+                        MetricCardsAndProfit()
+                        Spacer(modifier = Modifier.height(10.dp))
+                        ActionButtonsRow(equalWeight = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(modifier = Modifier.height(14.dp))
+                        ChartAndCategoriesSection(chartHeightDp = 190)
+                        Spacer(modifier = Modifier.height(20.dp))
+                        ActivitiesAndShiftHistorySection()
+                        Spacer(
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .height(116.dp)
+                        )
+                    }
+                }
             }
         }
     }

@@ -4758,345 +4758,272 @@ fun TransactionHistoryScreen(viewModel: CashierViewModel) {
 
     Scaffold(
         containerColor = Color.Transparent,
-        topBar = { OptTopBar(title = "Riwayat & Cetak Transaksi", onBack = { viewModel.navigateBack() }) },
+        topBar = {
+            com.example.ui.FrostedGlassTopBar(
+                title = "Riwayat Transaksi",
+                subtitle = "${filteredList.size} transaksi • ${formatRupiah(totalAmountFiltered)}",
+                onBack = { viewModel.navigateBack() }
+            )
+        },
         contentWindowInsets = WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal
         )
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp)
-        ) {
-            // DATE SELECTION CHIPS
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Semua Tanggal Chip
-                FilterChip(
-                    selected = selectedDateMillis == null,
-                    onClick = {
-                        selectedDateMillis = null
-                        selectedDateLabel = "Semua Tanggal"
-                    },
-                    label = { Text("Semua Tanggal", fontSize = 12.sp) },
-                    leadingIcon = if (selectedDateMillis == null) {
-                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                    } else null
-                )
+        // Date ranges memoized outside orientation branch
+        val todayStart = remember {
+            Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }
+        val yesterdayStart = remember {
+            Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_MONTH, -1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }
+        val isCustomDate = selectedDateMillis != null && selectedDateMillis != todayStart && selectedDateMillis != yesterdayStart
 
-                // Hari Ini Chip
-                val todayStart = remember {
-                    Calendar.getInstance().apply {
-                        set(Calendar.HOUR_OF_DAY, 0)
-                        set(Calendar.MINUTE, 0)
-                        set(Calendar.SECOND, 0)
-                        set(Calendar.MILLISECOND, 0)
-                    }.timeInMillis
-                }
-                FilterChip(
-                    selected = selectedDateMillis == todayStart,
-                    onClick = {
-                        selectedDateMillis = todayStart
-                        selectedDateLabel = "Hari Ini"
-                    },
-                    label = { Text("Hari Ini", fontSize = 12.sp) },
-                    leadingIcon = { Icon(Icons.Default.Today, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                )
+        var statusDropdownExpanded by remember { mutableStateOf(false) }
+        var methodDropdownExpanded by remember { mutableStateOf(false) }
+        val currentStatusLabel = when (selectedPaymentStatusFilter) {
+            "LUNAS" -> "Lunas"
+            "PIUTANG" -> "DP/Piutang"
+            else -> "Status"
+        }
+        val currentMethodLabel = when (selectedPaymentMethodFilter) {
+            "CASH" -> "CASH"
+            "QRIS" -> "QRIS"
+            "TRANSFER" -> "TRANSFER"
+            else -> "Metode"
+        }
 
-                // Kemarin Chip
-                val yesterdayStart = remember {
-                    Calendar.getInstance().apply {
-                        add(Calendar.DAY_OF_MONTH, -1)
-                        set(Calendar.HOUR_OF_DAY, 0)
-                        set(Calendar.MINUTE, 0)
-                        set(Calendar.SECOND, 0)
-                        set(Calendar.MILLISECOND, 0)
-                    }.timeInMillis
-                }
-                FilterChip(
-                    selected = selectedDateMillis == yesterdayStart,
-                    onClick = {
-                        selectedDateMillis = yesterdayStart
-                        selectedDateLabel = "Kemarin"
-                    },
-                    label = { Text("Kemarin", fontSize = 12.sp) },
-                    leadingIcon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                )
-
-                // Pilih Tanggal Custom Chip
-                val isCustomDate = selectedDateMillis != null && selectedDateMillis != todayStart && selectedDateMillis != yesterdayStart
-                FilterChip(
-                    selected = isCustomDate,
-                    onClick = { openDatePicker(selectedDateMillis ?: System.currentTimeMillis()) },
-                    label = {
-                        Text(
-                            if (isCustomDate) "📅 $selectedDateLabel" else "Pilih Tanggal...",
-                            fontSize = 12.sp,
-                            fontWeight = if (isCustomDate) FontWeight.Bold else FontWeight.Normal
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // DATE SUMMARY & PRINT DAILY REPORT CARD
-            if (selectedDateMillis != null) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE0F2F1)),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.CalendarToday, contentDescription = null, tint = Color(0xFF004D40), modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = dateFormatTitle.format(Date(selectedDateMillis!!)),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    color = Color(0xFF004D40)
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    selectedDateMillis = null
-                                    selectedDateLabel = "Semua Tanggal"
-                                },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Hapus filter tanggal", tint = Color.Gray, modifier = Modifier.size(16.dp))
-                            }
-                        }
-
-                        Text(
-                            text = "${filteredList.size} Transaksi ditemukan  •  Total: ${formatRupiah(totalAmountFiltered)}",
-                            fontSize = 12.sp,
-                            color = Color(0xFF007A7E),
-                            fontWeight = FontWeight.SemiBold
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Button(
-                            onClick = { viewModel.printDailyReport(context, selectedDateMillis!!) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Cetak Rekap Penjualan Tanggal Ini di Printer", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                    }
-                }
-            } else {
-                // Quick Print Report for Today when all dates selected
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = { viewModel.printDailyReport(context) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Cetak Rekap Hari Ini", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-
-                    OutlinedButton(
-                        onClick = { openDatePicker() },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(imageVector = Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Pilih Tanggal Cetak", fontSize = 12.sp)
-                    }
-                }
-            }
-
-            // Search Input
+        @Composable
+        fun SearchField(modifier: Modifier = Modifier) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Cari No. Transaksi / Nama Pelanggan") },
-                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null) },
+                placeholder = { Text("Cari no. nota atau pelanggan", fontSize = 13.sp, color = com.example.ui.theme.GlassTextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = com.example.ui.theme.TealPrimary) },
                 trailingIcon = if (searchQuery.isNotEmpty()) {
                     {
                         IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Clear, contentDescription = "Hapus pencarian")
+                            Icon(Icons.Default.Clear, contentDescription = "Hapus pencarian", tint = com.example.ui.theme.GlassTextSecondary)
                         }
                     }
                 } else null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = com.example.ui.theme.GlassCardSurface,
+                    unfocusedContainerColor = com.example.ui.theme.GlassCardSurface,
+                    focusedBorderColor = com.example.ui.theme.TealPrimary,
+                    unfocusedBorderColor = com.example.ui.theme.GlassBorderSubtle
+                ),
+                modifier = modifier.testTag("riwayat_search_input"),
+                shape = CircleShape,
                 singleLine = true
             )
+        }
 
-            // Secondary Filter Dropdowns: Status & Metode
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        @Composable
+        fun StatusFilterBox(modifier: Modifier = Modifier) {
+            Box(modifier = modifier) {
+                OutlinedButton(
+                    onClick = { statusDropdownExpanded = true },
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (selectedPaymentStatusFilter != "SEMUA") com.example.ui.theme.NavBarPillStart else com.example.ui.theme.GlassCardSurface,
+                        contentColor = com.example.ui.theme.NavBarActiveContent
+                    ),
+                    border = BorderStroke(1.dp, com.example.ui.theme.GlassBorderSubtle)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(currentStatusLabel, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = statusDropdownExpanded,
+                    onDismissRequest = { statusDropdownExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Semua Status", fontSize = 12.sp) },
+                        onClick = {
+                            selectedPaymentStatusFilter = "SEMUA"
+                            statusDropdownExpanded = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Lunas", fontSize = 12.sp) },
+                        onClick = {
+                            selectedPaymentStatusFilter = "LUNAS"
+                            statusDropdownExpanded = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Piutang / DP", fontSize = 12.sp) },
+                        onClick = {
+                            selectedPaymentStatusFilter = "PIUTANG"
+                            statusDropdownExpanded = false
+                        }
+                    )
+                }
+            }
+        }
+
+        @Composable
+        fun MethodFilterBox(modifier: Modifier = Modifier) {
+            Box(modifier = modifier) {
+                OutlinedButton(
+                    onClick = { methodDropdownExpanded = true },
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (selectedPaymentMethodFilter != "SEMUA") com.example.ui.theme.NavBarPillStart else com.example.ui.theme.GlassCardSurface,
+                        contentColor = com.example.ui.theme.NavBarActiveContent
+                    ),
+                    border = BorderStroke(1.dp, com.example.ui.theme.GlassBorderSubtle)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(currentMethodLabel, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = methodDropdownExpanded,
+                    onDismissRequest = { methodDropdownExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Semua Metode", fontSize = 12.sp) },
+                        onClick = {
+                            selectedPaymentMethodFilter = "SEMUA"
+                            methodDropdownExpanded = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("CASH", fontSize = 12.sp) },
+                        onClick = {
+                            selectedPaymentMethodFilter = "CASH"
+                            methodDropdownExpanded = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("QRIS", fontSize = 12.sp) },
+                        onClick = {
+                            selectedPaymentMethodFilter = "QRIS"
+                            methodDropdownExpanded = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("TRANSFER", fontSize = 12.sp) },
+                        onClick = {
+                            selectedPaymentMethodFilter = "TRANSFER"
+                            methodDropdownExpanded = false
+                        }
+                    )
+                }
+            }
+        }
+
+        @Composable
+        fun RekapButton(modifier: Modifier = Modifier) {
+            Button(
+                onClick = {
+                    val target = selectedDateMillis
+                    if (target != null) viewModel.printDailyReport(context, target)
+                    else viewModel.printDailyReport(context)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.TealPrimary),
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = modifier.defaultMinSize(minHeight = 48.dp)
             ) {
-                // Status Filter Dropdown
-                var statusDropdownExpanded by remember { mutableStateOf(false) }
-                val currentStatusLabel = when (selectedPaymentStatusFilter) {
-                    "LUNAS" -> "Lunas"
-                    "PIUTANG" -> "Piutang / DP"
-                    else -> "Semua Status"
-                }
+                Icon(imageVector = Icons.Default.Print, contentDescription = "Cetak Rekap", modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Rekap", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, maxLines = 1)
+            }
+        }
 
-                Box(modifier = Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { statusDropdownExpanded = true },
-                        modifier = Modifier.fillMaxWidth().height(38.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFFF5F5F5), contentColor = Color(0xFF1D1B20)),
-                        border = BorderStroke(1.dp, Color(0xFFBDBDBD))
+        @Composable
+        fun SelectedDateBanner(modifier: Modifier = Modifier) {
+            if (selectedDateMillis != null) {
+                com.example.ui.FrostedGlassCard(
+                    modifier = modifier.fillMaxWidth(),
+                    tinted = true,
+                    shape = RoundedCornerShape(16.dp),
+                    elevation = 3.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(currentStatusLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = dateFormatTitle.format(Date(selectedDateMillis!!)),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = com.example.ui.theme.TealTertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${filteredList.size} transaksi • ${formatRupiah(totalAmountFiltered)}",
+                                fontSize = 11.sp,
+                                color = com.example.ui.theme.NavBarActiveContent,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
-                    }
-
-                    DropdownMenu(
-                        expanded = statusDropdownExpanded,
-                        onDismissRequest = { statusDropdownExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Semua Status", fontSize = 12.sp) },
+                        IconButton(
                             onClick = {
-                                selectedPaymentStatusFilter = "SEMUA"
-                                statusDropdownExpanded = false
+                                selectedDateMillis = null
+                                selectedDateLabel = "Semua Tanggal"
                             }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Lunas", fontSize = 12.sp) },
-                            onClick = {
-                                selectedPaymentStatusFilter = "LUNAS"
-                                statusDropdownExpanded = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Piutang / DP", fontSize = 12.sp) },
-                            onClick = {
-                                selectedPaymentStatusFilter = "PIUTANG"
-                                statusDropdownExpanded = false
-                            }
-                        )
-                    }
-                }
-
-                // Method Filter Dropdown
-                var methodDropdownExpanded by remember { mutableStateOf(false) }
-                val currentMethodLabel = when (selectedPaymentMethodFilter) {
-                    "CASH" -> "CASH"
-                    "QRIS" -> "QRIS"
-                    "TRANSFER" -> "TRANSFER"
-                    else -> "Semua Metode"
-                }
-
-                Box(modifier = Modifier.weight(1f)) {
-                    OutlinedButton(
-                        onClick = { methodDropdownExpanded = true },
-                        modifier = Modifier.fillMaxWidth().height(38.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFFF5F5F5), contentColor = Color(0xFF1D1B20)),
-                        border = BorderStroke(1.dp, Color(0xFFBDBDBD))
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(currentMethodLabel, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Close, contentDescription = "Hapus filter tanggal", tint = com.example.ui.theme.GlassTextSecondary, modifier = Modifier.size(18.dp))
                         }
-                    }
-
-                    DropdownMenu(
-                        expanded = methodDropdownExpanded,
-                        onDismissRequest = { methodDropdownExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Semua Metode", fontSize = 12.sp) },
-                            onClick = {
-                                selectedPaymentMethodFilter = "SEMUA"
-                                methodDropdownExpanded = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("CASH", fontSize = 12.sp) },
-                            onClick = {
-                                selectedPaymentMethodFilter = "CASH"
-                                methodDropdownExpanded = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("QRIS", fontSize = 12.sp) },
-                            onClick = {
-                                selectedPaymentMethodFilter = "QRIS"
-                                methodDropdownExpanded = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("TRANSFER", fontSize = 12.sp) },
-                            onClick = {
-                                selectedPaymentMethodFilter = "TRANSFER"
-                                methodDropdownExpanded = false
-                            }
-                        )
                     }
                 }
             }
+        }
 
+        @Composable
+        fun HistoryResultsList(modifier: Modifier = Modifier) {
             if (filteredList.isEmpty()) {
                 Box(
-                    modifier = Modifier
+                    modifier = modifier
                         .fillMaxSize()
                         .padding(top = 40.dp),
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(56.dp), tint = Color.LightGray)
+                        Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(56.dp), tint = com.example.ui.theme.GlassBorderSubtle)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("Tidak ada transaksi pada filter / tanggal ini.", color = Color.Gray, fontSize = 14.sp)
+                        Text("Tidak ada transaksi pada filter ini.", color = com.example.ui.theme.GlassTextSecondary, fontSize = 13.sp)
                     }
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(
                         bottom = 112.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -5104,49 +5031,57 @@ fun TransactionHistoryScreen(viewModel: CashierViewModel) {
                 ) {
                     items(filteredList, key = { it.id }) { tx ->
                         val isPaid = tx.paymentStatus == "LUNAS"
+                        val statusBg = when (tx.paymentStatus) {
+                            "LUNAS" -> com.example.ui.theme.GlassSuccessBg
+                            "DP" -> com.example.ui.theme.GlassWarningBg
+                            else -> com.example.ui.theme.GlassDangerBg
+                        }
+                        val statusFg = when (tx.paymentStatus) {
+                            "LUNAS" -> com.example.ui.theme.GlassSuccessContent
+                            "DP" -> com.example.ui.theme.GlassWarningContent
+                            else -> com.example.ui.theme.GlassDangerContent
+                        }
 
-                        Card(
+                        com.example.ui.FrostedGlassCard(
                             onClick = {
                                 viewModel.selectTransactionDetail(tx)
                                 showDetailDialog = true
                             },
                             modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            shape = RoundedCornerShape(16.dp),
-                            elevation = CardDefaults.cardElevation(2.dp)
+                            shape = RoundedCornerShape(20.dp),
+                            elevation = 5.dp
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.Top
                                 ) {
-                                    Text(text = tx.id, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-
-                                    // Status Badge (LUNAS, DP, PIUTANG)
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(
-                                                when (tx.paymentStatus) {
-                                                    "LUNAS" -> Color(0xFFE8F5E9)
-                                                    "DP" -> Color(0xFFFFF3E0)
-                                                    else -> Color(0xFFFFEBEE)
-                                                }
-                                            )
-                                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                                    ) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = tx.paymentStatus,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = when (tx.paymentStatus) {
-                                                "LUNAS" -> Color(0xFF2E7D32)
-                                                "DP" -> Color(0xFFEF6C00)
-                                                else -> Color(0xFFC62828)
-                                            }
+                                            text = tx.id,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 13.5.sp,
+                                            color = com.example.ui.theme.GlassTextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = tx.customerName,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = com.example.ui.theme.GlassTextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = formatRupiah(tx.totalAmount),
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 15.sp,
+                                        color = com.example.ui.theme.TealTertiary
+                                    )
                                 }
 
                                 Spacer(modifier = Modifier.height(8.dp))
@@ -5156,96 +5091,267 @@ fun TransactionHistoryScreen(viewModel: CashierViewModel) {
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(imageVector = Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFF007A7E))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(text = formatDateTime(tx.timestamp), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF007A7E))
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(imageVector = Icons.Default.Person, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color.DarkGray)
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(text = tx.customerName, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF111D1D))
-                                        }
-                                    }
-
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(text = "Total Transaksi", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = Color.Gray)
-                                        Text(text = formatRupiah(tx.totalAmount), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFF007A7E))
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(Color(0xFFE0F2F1))
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    Text(
+                                        text = formatDateTime(tx.timestamp),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = com.example.ui.theme.GlassTextSecondary,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = com.example.ui.theme.GlassPillSurface,
+                                            border = BorderStroke(0.5.dp, com.example.ui.theme.GlassBorderSubtle)
                                         ) {
-                                            Text(text = tx.paymentMethod, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF004D40))
+                                            Text(
+                                                text = tx.paymentMethod,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = com.example.ui.theme.NavBarActiveContent,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
                                         }
-                                    }
-                                }
-
-                                // Warning text for debts
-                                if (!isPaid) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    HorizontalDivider(color = Color.LightGray.copy(alpha = 0.4f))
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "Jatuh tempo: ${tx.dueDateTimestamp?.let { formatDateTime(it) } ?: "Segera"}",
-                                            fontSize = 11.sp,
-                                            color = Color(0xFFC62828),
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                        Text(
-                                            text = "Sisa: ${formatRupiah(tx.remainingDebt)}",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.Red
-                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = statusBg
+                                        ) {
+                                            Text(
+                                                text = tx.paymentStatus,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = statusFg,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
 
                                 Spacer(modifier = Modifier.height(8.dp))
-                                HorizontalDivider(color = Color.LightGray.copy(alpha = 0.3f))
-                                Spacer(modifier = Modifier.height(6.dp))
+                                HorizontalDivider(color = com.example.ui.theme.GlassDivider)
+                                Spacer(modifier = Modifier.height(4.dp))
 
-                                // Quick Action Row: Cetak Ulang & Rincian
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    TextButton(
-                                        onClick = {
-                                            viewModel.selectTransactionDetail(tx)
-                                            showDetailDialog = true
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
-                                        Text("Lihat Rincian", fontSize = 12.sp, color = Color.DarkGray)
+                                    if (!isPaid) {
+                                        Text(
+                                            text = "Sisa ${formatRupiah(tx.remainingDebt)}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = com.example.ui.theme.GlassDangerContent,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
 
-                                    Spacer(modifier = Modifier.width(6.dp))
-
-                                    Button(
-                                        onClick = {
-                                            viewModel.reprintTransaction(tx, context)
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF007A7E)),
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Cetak Ulang Struk", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        TextButton(
+                                            onClick = {
+                                                viewModel.selectTransactionDetail(tx)
+                                                showDetailDialog = true
+                                            },
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text("Rincian", fontSize = 11.5.sp, color = com.example.ui.theme.NavBarActiveContent, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Button(
+                                            onClick = { viewModel.reprintTransaction(tx, context) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.TealPrimary),
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                        ) {
+                                            Icon(imageVector = Icons.Default.Print, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Cetak", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp)
+        ) {
+            val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
+
+            if (isLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Left Filter Sidebar
+                    Column(
+                        modifier = Modifier
+                            .width(268.dp)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .navigationBarsPadding()
+                            .padding(bottom = 104.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SearchField(modifier = Modifier.fillMaxWidth())
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            com.example.ui.FrostedCapsuleChip(
+                                label = "Semua",
+                                selected = selectedDateMillis == null,
+                                onClick = {
+                                    selectedDateMillis = null
+                                    selectedDateLabel = "Semua Tanggal"
+                                },
+                                testTag = "riwayat_date_all",
+                                modifier = Modifier.weight(1f)
+                            )
+                            com.example.ui.FrostedCapsuleChip(
+                                label = "Hari Ini",
+                                selected = selectedDateMillis == todayStart,
+                                onClick = {
+                                    selectedDateMillis = todayStart
+                                    selectedDateLabel = "Hari Ini"
+                                },
+                                icon = Icons.Default.Today,
+                                testTag = "riwayat_date_today",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            com.example.ui.FrostedCapsuleChip(
+                                label = "Kemarin",
+                                selected = selectedDateMillis == yesterdayStart,
+                                onClick = {
+                                    selectedDateMillis = yesterdayStart
+                                    selectedDateLabel = "Kemarin"
+                                },
+                                icon = Icons.Default.History,
+                                testTag = "riwayat_date_yesterday",
+                                modifier = Modifier.weight(1f)
+                            )
+                            com.example.ui.FrostedCapsuleChip(
+                                label = if (isCustomDate) selectedDateLabel else "Tanggal",
+                                selected = isCustomDate,
+                                onClick = { openDatePicker(selectedDateMillis ?: System.currentTimeMillis()) },
+                                icon = Icons.Default.CalendarMonth,
+                                testTag = "riwayat_date_custom",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StatusFilterBox(modifier = Modifier.weight(1f))
+                            MethodFilterBox(modifier = Modifier.weight(1f))
+                        }
+
+                        SelectedDateBanner()
+
+                        RekapButton(modifier = Modifier.fillMaxWidth())
+                    }
+
+                    // Right Scrollable Receipt List
+                    HistoryResultsList(modifier = Modifier.weight(1f))
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        com.example.ui.FrostedCapsuleChip(
+                            label = "Semua",
+                            selected = selectedDateMillis == null,
+                            onClick = {
+                                selectedDateMillis = null
+                                selectedDateLabel = "Semua Tanggal"
+                            },
+                            testTag = "riwayat_date_all"
+                        )
+                        com.example.ui.FrostedCapsuleChip(
+                            label = "Hari Ini",
+                            selected = selectedDateMillis == todayStart,
+                            onClick = {
+                                selectedDateMillis = todayStart
+                                selectedDateLabel = "Hari Ini"
+                            },
+                            icon = Icons.Default.Today,
+                            testTag = "riwayat_date_today"
+                        )
+                        com.example.ui.FrostedCapsuleChip(
+                            label = "Kemarin",
+                            selected = selectedDateMillis == yesterdayStart,
+                            onClick = {
+                                selectedDateMillis = yesterdayStart
+                                selectedDateLabel = "Kemarin"
+                            },
+                            icon = Icons.Default.History,
+                            testTag = "riwayat_date_yesterday"
+                        )
+                        com.example.ui.FrostedCapsuleChip(
+                            label = if (isCustomDate) selectedDateLabel else "Tanggal",
+                            selected = isCustomDate,
+                            onClick = { openDatePicker(selectedDateMillis ?: System.currentTimeMillis()) },
+                            icon = Icons.Default.CalendarMonth,
+                            testTag = "riwayat_date_custom"
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    SearchField(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusFilterBox(modifier = Modifier.weight(1f))
+                        MethodFilterBox(modifier = Modifier.weight(1f))
+                        RekapButton()
+                    }
+
+                    SelectedDateBanner(modifier = Modifier.padding(bottom = 8.dp))
+
+                    HistoryResultsList(modifier = Modifier.weight(1f))
                 }
             }
         }

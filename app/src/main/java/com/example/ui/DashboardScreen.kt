@@ -168,47 +168,53 @@ fun DashboardScreen(viewModel: CashierViewModel) {
                 val isLandscape = maxWidth > maxHeight
 
                 if (isLandscape) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1.1f)
-                                .fillMaxHeight()
-                                .verticalScroll(rememberScrollState())
-                                .padding(top = 6.dp)
-                                .padding(bottom = 160.dp)
-                                .navigationBarsPadding()
-                        ) {
-                            DashboardFiturUtamaSection(viewModel = viewModel, isLandscape = true)
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 4.dp)
+                    ) {
                         Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .verticalScroll(rememberScrollState())
-                                .padding(top = 6.dp)
-                                .padding(bottom = 160.dp)
+                                .padding(top = 4.dp)
+                                .padding(bottom = 148.dp)
                                 .navigationBarsPadding()
                         ) {
-                            DashboardUserHeader(loggedInUser = loggedInUser, viewModel = viewModel)
-                            DashboardBluetoothBar(
+                            DashboardUserHeader(
+                                loggedInUser = loggedInUser,
+                                storeConfig = storeConfig,
                                 connectedPrinterName = connectedPrinterName,
-                                onConnectClick = { showBluetoothDialog = true }
+                                onPrinterClick = { showBluetoothDialog = true },
+                                viewModel = viewModel
                             )
-                            DashboardShiftController(
+                            DashboardHeroShiftOmzet(
                                 currentRealtimeClock = currentRealtimeClock,
                                 storeConfig = storeConfig,
                                 shiftState = shiftState,
+                                todaySales = todaySales,
+                                todayTxCount = todayTxCount,
                                 onOpenShift = { viewModel.requestOpenDay() },
                                 onCloseShift = { viewModel.requestCloseDay(isOverdue = shiftState == ShiftState.OVERDUE_NEED_CLOSE) }
                             )
-                            DashboardTodayOmzet(todaySales = todaySales, todayTxCount = todayTxCount)
                             DashboardIncomingStockAlert(viewModel = viewModel)
-                            DashboardStockOpnameQuickCard(viewModel = viewModel)
                             DashboardLowStockWarning(products = products)
-                            DashboardStoreBranding(storeConfig = storeConfig)
+                            DashboardStockOpnameQuickCard(viewModel = viewModel)
+                        }
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1.12f)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .padding(top = 4.dp)
+                                .padding(bottom = 148.dp)
+                                .navigationBarsPadding()
+                        ) {
+                            DashboardFiturUtamaSection(viewModel = viewModel, isLandscape = true)
                         }
                     }
                 } else {
@@ -218,22 +224,24 @@ fun DashboardScreen(viewModel: CashierViewModel) {
                             .verticalScroll(rememberScrollState())
                             .padding(top = 4.dp)
                     ) {
-                        DashboardUserHeader(loggedInUser = loggedInUser, viewModel = viewModel)
-                        DashboardBluetoothBar(
+                        DashboardUserHeader(
+                            loggedInUser = loggedInUser,
+                            storeConfig = storeConfig,
                             connectedPrinterName = connectedPrinterName,
-                            onConnectClick = { showBluetoothDialog = true }
+                            onPrinterClick = { showBluetoothDialog = true },
+                            viewModel = viewModel
                         )
-                        DashboardStoreBranding(storeConfig = storeConfig)
-                        DashboardShiftController(
+                        DashboardHeroShiftOmzet(
                             currentRealtimeClock = currentRealtimeClock,
                             storeConfig = storeConfig,
                             shiftState = shiftState,
+                            todaySales = todaySales,
+                            todayTxCount = todayTxCount,
                             onOpenShift = { viewModel.requestOpenDay() },
                             onCloseShift = { viewModel.requestCloseDay(isOverdue = shiftState == ShiftState.OVERDUE_NEED_CLOSE) }
                         )
-                        DashboardLowStockWarning(products = products)
-                        DashboardTodayOmzet(todaySales = todaySales, todayTxCount = todayTxCount)
                         DashboardIncomingStockAlert(viewModel = viewModel)
+                        DashboardLowStockWarning(products = products)
                         DashboardStockOpnameQuickCard(viewModel = viewModel)
                         DashboardFiturUtamaSection(viewModel = viewModel, isLandscape = false)
                         Spacer(
@@ -317,11 +325,18 @@ fun DashboardScreen(viewModel: CashierViewModel) {
 }
 
 @Composable
-fun DashboardUserHeader(loggedInUser: AppUser?, viewModel: CashierViewModel) {
+fun DashboardUserHeader(
+    loggedInUser: AppUser?,
+    storeConfig: StoreConfig,
+    connectedPrinterName: String?,
+    onPrinterClick: () -> Unit,
+    viewModel: CashierViewModel
+) {
     val context = LocalContext.current
     val isAdmin = loggedInUser?.isAdmin == true
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isFirebaseSyncing.collectAsStateWithLifecycle()
+    val isPrinterConnected = connectedPrinterName != null
 
     FrostedGlassCard(
         modifier = Modifier
@@ -332,7 +347,7 @@ fun DashboardUserHeader(loggedInUser: AppUser?, viewModel: CashierViewModel) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -351,7 +366,7 @@ fun DashboardUserHeader(loggedInUser: AppUser?, viewModel: CashierViewModel) {
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(44.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
@@ -376,7 +391,7 @@ fun DashboardUserHeader(loggedInUser: AppUser?, viewModel: CashierViewModel) {
                         imageVector = if (isAdmin) Icons.Default.AdminPanelSettings else Icons.Default.Person,
                         contentDescription = "Profil Pengguna",
                         tint = if (isAdmin) NavBarActiveContent else Color(0xFF0369A1),
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
@@ -386,12 +401,13 @@ fun DashboardUserHeader(loggedInUser: AppUser?, viewModel: CashierViewModel) {
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = loggedInUser?.username ?: if (isAdmin) "Admin Toko" else "Kasir 1",
+                            text = storeConfig.storeName.ifBlank { "Aksya Kasir" },
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 14.sp,
+                            fontSize = 14.5.sp,
                             color = GlassTextPrimary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         Surface(
                             shape = CircleShape,
@@ -402,97 +418,56 @@ fun DashboardUserHeader(loggedInUser: AppUser?, viewModel: CashierViewModel) {
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.Black,
                                 color = Color.White,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = if (isOnline) GlassSuccessBg else GlassWarningBg,
-                            border = BorderStroke(0.6.dp, if (isOnline) GlassSuccessBorder else GlassWarningBorder)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(5.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isOnline) GlassSuccessContent else GlassWarningContent)
-                                )
-                                Text(
-                                    text = if (isOnline) "Online" else "Offline",
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isOnline) GlassSuccessContent else GlassWarningContent
-                                )
-                            }
                         }
                     }
 
-                    Text(
-                        text = if (isAdmin) "Akses Penuh: Monitoring & Verifikasi" else "Akses Kasir: Transaksi & Cetak",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = GlassTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Spacer(modifier = Modifier.height(2.dp))
 
-                    Spacer(modifier = Modifier.height(3.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = GlassPillSurface,
-                            border = BorderStroke(0.5.dp, GlassBorderSubtle)
-                        ) {
-                            Text(
-                                text = "v1.8",
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = NavBarActiveContent,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
-                            )
-                        }
+                        Text(
+                            text = loggedInUser?.username ?: if (isAdmin) "Admin Toko" else "Kasir 1",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = GlassTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(3.dp)
+                                .clip(CircleShape)
+                                .background(GlassTextSecondary.copy(alpha = 0.45f))
+                        )
                         if (isSyncing) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(11.dp),
-                                    strokeWidth = 1.6.dp,
-                                    color = TealPrimary
-                                )
-                                Text(
-                                    text = "Sinkron...",
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = TealPrimary
-                                )
-                            }
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(10.dp),
+                                strokeWidth = 1.5.dp,
+                                color = TealPrimary
+                            )
+                            Text(
+                                text = "Sinkron",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TealPrimary
+                            )
                         } else {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CloudDone,
-                                    contentDescription = null,
-                                    tint = GlassSuccessContent,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "Cloud Real-time",
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = GlassSuccessContent
-                                )
-                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isOnline) GlassSuccessContent else GlassWarningContent)
+                            )
+                            Text(
+                                text = if (isOnline) "Online" else "Offline",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isOnline) GlassSuccessContent else GlassWarningContent
+                            )
                         }
                     }
                 }
@@ -568,33 +543,303 @@ fun DashboardUserHeader(loggedInUser: AppUser?, viewModel: CashierViewModel) {
                 )
             }
 
-            if (isAdmin) {
-                OutlinedButton(
-                    onClick = {
-                        viewModel.switchToKasir()
-                        Toast.makeText(context, "Beralih ke Akun Kasir", Toast.LENGTH_SHORT).show()
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, NavBarPillBorder),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = GlassPillSurface,
-                        contentColor = NavBarActiveContent
-                    )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Compact printer status pill (preserves dashboard_bluetooth_bar test tag)
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(if (isPrinterConnected) GlassSuccessBg else GlassWarningBg)
+                        .border(
+                            width = 1.dp,
+                            color = if (isPrinterConnected) GlassSuccessBorder else GlassWarningBorder,
+                            shape = CircleShape
+                        )
+                        .clickable(onClick = onPrinterClick)
+                        .padding(horizontal = 10.dp)
+                        .testTag("dashboard_bluetooth_bar"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.SwapHoriz,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bluetooth,
+                            contentDescription = if (isPrinterConnected) "Printer Terhubung" else "Hubungkan Printer",
+                            tint = if (isPrinterConnected) GlassSuccessContent else GlassWarningContent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (isPrinterConnected) GlassSuccessContent else GlassWarningContent)
+                        )
+                    }
+                }
+
+                if (isAdmin) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.switchToKasir()
+                            Toast.makeText(context, "Beralih ke Akun Kasir", Toast.LENGTH_SHORT).show()
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, NavBarPillBorder),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = GlassPillSurface,
+                            contentColor = NavBarActiveContent
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SwapHoriz,
+                            contentDescription = "Beralih ke Kasir",
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "Kasir",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DashboardHeroShiftOmzet(
+    currentRealtimeClock: String,
+    storeConfig: StoreConfig,
+    shiftState: ShiftState = evaluateShiftState(storeConfig),
+    todaySales: Double,
+    todayTxCount: Int,
+    onOpenShift: () -> Unit,
+    onCloseShift: () -> Unit
+) {
+    val shape = RoundedCornerShape(26.dp)
+    val badgeBg = when (shiftState) {
+        ShiftState.OVERDUE_NEED_CLOSE -> GlassDangerBg
+        ShiftState.CLOSED_NEED_OPEN -> GlassWarningBg
+        ShiftState.OPEN_TODAY -> GlassSuccessBg
+    }
+    val badgeBorder = when (shiftState) {
+        ShiftState.OVERDUE_NEED_CLOSE -> GlassDangerBorder
+        ShiftState.CLOSED_NEED_OPEN -> GlassWarningBorder
+        ShiftState.OPEN_TODAY -> GlassSuccessBorder
+    }
+    val badgeTint = when (shiftState) {
+        ShiftState.OVERDUE_NEED_CLOSE -> GlassDangerContent
+        ShiftState.CLOSED_NEED_OPEN -> GlassWarningContent
+        ShiftState.OPEN_TODAY -> GlassSuccessContent
+    }
+    val badgeText = when (shiftState) {
+        ShiftState.OVERDUE_NEED_CLOSE -> "LUPA TUTUP"
+        ShiftState.CLOSED_NEED_OPEN -> "SHIFT TUTUP"
+        ShiftState.OPEN_TODAY -> "SHIFT BUKA"
+    }
+
+    val salesFormatted = formatRupiah(todaySales).replace("Rp", "").trim()
+    val lastDotIdx = salesFormatted.lastIndexOf('.')
+    val integerPart: String
+    val fractionPart: String
+    if (lastDotIdx != -1) {
+        integerPart = salesFormatted.substring(0, lastDotIdx)
+        fractionPart = salesFormatted.substring(lastDotIdx)
+    } else {
+        integerPart = salesFormatted
+        fractionPart = ".000"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .shadow(
+                elevation = 10.dp,
+                shape = shape,
+                ambientColor = NavBarShadow.copy(alpha = 0.14f),
+                spotColor = TealPrimary.copy(alpha = 0.22f),
+                clip = false
+            )
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFFE0F7F5), NavBarPillStart, NavBarPillEnd)
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(listOf(GlassBorderHighlight, NavBarPillBorder)),
+                shape = shape
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            // Top Row: Shift status pill (left) + Shift action pill (right)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = badgeBg,
+                        border = BorderStroke(0.8.dp, badgeBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(badgeTint)
+                            )
+                            Text(
+                                text = badgeText,
+                                color = badgeTint,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.5.sp
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Kasir",
-                        fontSize = 11.sp,
+                        text = when (shiftState) {
+                            ShiftState.OVERDUE_NEED_CLOSE -> "Shift ${storeConfig.shiftStartDate.ifBlank { "kemarin" }} terkunci"
+                            ShiftState.CLOSED_NEED_OPEN -> currentRealtimeClock.ifEmpty { "Belum buka hari ini" }
+                            ShiftState.OPEN_TODAY -> currentRealtimeClock.ifEmpty { "Shift aktif" }
+                        },
+                        color = if (shiftState == ShiftState.OVERDUE_NEED_CLOSE) GlassDangerContent else GlassTextSecondary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Button(
+                    onClick = {
+                        when (shiftState) {
+                            ShiftState.OVERDUE_NEED_CLOSE -> onCloseShift()
+                            ShiftState.CLOSED_NEED_OPEN -> onOpenShift()
+                            ShiftState.OPEN_TODAY -> onCloseShift()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (shiftState == ShiftState.OPEN_TODAY) Color.White.copy(alpha = 0.9f) else TealPrimary,
+                        contentColor = if (shiftState == ShiftState.OPEN_TODAY) NavBarActiveContent else Color.White
+                    ),
+                    border = if (shiftState == ShiftState.OPEN_TODAY) BorderStroke(1.dp, NavBarPillBorder) else null,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = when (shiftState) {
+                            ShiftState.OVERDUE_NEED_CLOSE -> "Tutup"
+                            ShiftState.CLOSED_NEED_OPEN -> "Buka Hari"
+                            ShiftState.OPEN_TODAY -> "Tutup Hari"
+                        },
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(NavBarPillBorder)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Omzet label (left) + Live tx badge (right)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "TOTAL OMZET HARI INI",
+                    color = NavBarActiveContent,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.1.sp
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.85f),
+                    border = BorderStroke(0.6.dp, NavBarPillBorder)
+                ) {
+                    Text(
+                        text = "$todayTxCount transaksi",
+                        color = NavBarActiveContent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = "Rp",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NavBarActiveContent.copy(alpha = 0.72f),
+                    modifier = Modifier.padding(bottom = 4.dp, end = 4.dp)
+                )
+                Text(
+                    text = integerPart,
+                    fontSize = 36.sp,
+                    fontWeight = FontWeight.Black,
+                    color = TealTertiary,
+                    letterSpacing = (-1.4).sp
+                )
+                Text(
+                    text = fractionPart,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NavBarActiveContent,
+                    modifier = Modifier.padding(bottom = 3.dp)
+                )
+            }
+
+            if (shiftState == ShiftState.OPEN_TODAY) {
+                Spacer(modifier = Modifier.height(4.dp))
+                val openedByText = storeConfig.shiftOpenedBy.ifBlank { storeConfig.ownerName }
+                Text(
+                    text = "$openedByText • Modal awal ${formatRupiah(storeConfig.shiftStartingCash)}",
+                    color = NavBarActiveContent.copy(alpha = 0.85f),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -1229,21 +1474,21 @@ fun DashboardFiturUtamaSection(viewModel: CashierViewModel, isLandscape: Boolean
 
     val featureList = if (isAdmin) {
         listOf(
-            FeatureItem("Stok & Opname", Icons.Default.FactCheck, Screen.STOK, NavBarActiveContent, GlassPillSurface),
-            FeatureItem("Log Aktivitas", Icons.Default.HistoryEdu, Screen.AUDIT_LOG, NavBarActiveContent, GlassPillSurface),
             FeatureItem("Produk", Icons.Default.ShoppingBag, Screen.PRODUK, NavBarActiveContent, GlassPillSurface),
-            FeatureItem("Laporan", Icons.Default.Assessment, Screen.LAPORAN, NavBarActiveContent, GlassPillSurface),
-            FeatureItem("Riwayat Tx", Icons.Default.ReceiptLong, Screen.TRANSAKSI_HISTORY, NavBarActiveContent, GlassPillSurface),
             FeatureItem("Kategori", Icons.Default.Label, Screen.KATEGORI, NavBarActiveContent, GlassPillSurface),
             FeatureItem("Promo", Icons.Default.LocalOffer, Screen.PROMO, NavBarActiveContent, GlassPillSurface),
+            FeatureItem("Log Aktivitas", Icons.Default.HistoryEdu, Screen.AUDIT_LOG, NavBarActiveContent, GlassPillSurface),
+            FeatureItem("Stok & Opname", Icons.Default.FactCheck, Screen.STOK, NavBarActiveContent, GlassPillSurface),
+            FeatureItem("Riwayat Tx", Icons.Default.ReceiptLong, Screen.TRANSAKSI_HISTORY, NavBarActiveContent, GlassPillSurface),
+            FeatureItem("Laporan", Icons.Default.Assessment, Screen.LAPORAN, NavBarActiveContent, GlassPillSurface),
             FeatureItem("Pengaturan", Icons.Default.Settings, Screen.PENGATURAN, NavBarActiveContent, GlassPillSurface)
         )
     } else {
         listOf(
-            FeatureItem("Kelola & Edit Stok", Icons.Default.Inventory, Screen.STOK, NavBarActiveContent, GlassPillSurface),
-            FeatureItem("Riwayat & Cetak", Icons.Default.ReceiptLong, Screen.TRANSAKSI_HISTORY, NavBarActiveContent, GlassPillSurface),
-            FeatureItem("Cetak Laporan", Icons.Default.Print, Screen.LAPORAN, NavBarActiveContent, GlassPillSurface),
-            FeatureItem("Katalog Produk", Icons.Default.ShoppingBag, Screen.PRODUK, NavBarActiveContent, GlassPillSurface)
+            FeatureItem("Katalog Produk", Icons.Default.ShoppingBag, Screen.PRODUK, NavBarActiveContent, GlassPillSurface),
+            FeatureItem("Kelola Stok", Icons.Default.Inventory, Screen.STOK, NavBarActiveContent, GlassPillSurface),
+            FeatureItem("Riwayat Nota", Icons.Default.ReceiptLong, Screen.TRANSAKSI_HISTORY, NavBarActiveContent, GlassPillSurface),
+            FeatureItem("Laporan", Icons.Default.Print, Screen.LAPORAN, NavBarActiveContent, GlassPillSurface)
         )
     }
 
@@ -1270,18 +1515,17 @@ fun DashboardFiturUtamaSection(viewModel: CashierViewModel, isLandscape: Boolean
                 ) {
                     rowItems.forEach { item ->
                         val itemStats = when (item.title) {
-                            "Stok & Opname" -> if (pendingIncomingCount > 0) "$pendingIncomingCount Perlu Cek" else "Monitoring & Opname"
-                            "Log Aktivitas" -> "Jejak Audit Kasir"
-                            "Riwayat & Cetak" -> "Cetak Ulang Nota"
-                            "Cetak Laporan" -> "Laporan Penjualan"
-                            "Katalog Produk" -> "Lihat Daftar"
-                            "Produk" -> "Katalog & Harga"
-                            "Kategori" -> "Atur Kelompok"
-                            "Promo" -> "Diskon & Voucher"
+                            "Stok & Opname" -> if (pendingIncomingCount > 0) "$pendingIncomingCount Perlu Cek" else "Cek & Opname"
+                            "Log Aktivitas" -> "Audit Kasir"
+                            "Riwayat Nota" -> "Cetak Ulang"
+                            "Katalog Produk" -> "Daftar Harga"
+                            "Produk" -> "Katalog Harga"
+                            "Kategori" -> "Kelompok Menu"
+                            "Promo" -> "Diskon Aktif"
                             "Laporan" -> "PDF & Laba"
-                            "Riwayat Tx" -> "Arsip Jurnal"
+                            "Riwayat Tx" -> "Arsip Nota"
                             "Pengaturan" -> "Toko & Printer"
-                            "Kelola & Edit Stok" -> "Input & Cek Stok"
+                            "Kelola Stok" -> "Input & Cek"
                             else -> ""
                         }
                         FrostedGlassCard(

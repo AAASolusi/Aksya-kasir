@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.license.LicenseSDK
 import com.example.ui.DashboardScreen
 import com.example.ui.LaporanScreen
+import com.example.ui.StockManagementScreen
 import com.example.ui.buildPrimaryFloatingNavItems
 import com.example.ui.shouldShowFloatingNavBar
 import com.example.ui.theme.MyApplicationTheme
@@ -132,10 +133,7 @@ class FrostedScreensAndCleanupRobolectricTest {
         composeTestRule.onNodeWithTag("cetak_laporan_button")
             .performScrollTo()
             .assertIsDisplayed()
-        composeTestRule.onNodeWithTag("pdf_harian_rentang_button")
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeTestRule.onNodeWithTag("pdf_bulanan_button")
+        composeTestRule.onNodeWithTag("ekspor_pdf_laporan_button")
             .performScrollTo()
             .assertIsDisplayed()
         composeTestRule.onNodeWithText("Belum ada aktivitas pada periode ini.")
@@ -150,5 +148,64 @@ class FrostedScreensAndCleanupRobolectricTest {
         composeTestRule.onNodeWithText("Belum ada riwayat sesi tutup hari tersimpan.", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("ekspor_pdf_laporan_button")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("pdf_harian_rentang_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("pdf_bulanan_button").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w840dp-h400dp-land-mdpi")
+    fun `landscape container renders 2-pane Stok, Riwayat, and Laporan controls`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val viewModel = CashierViewModel(app)
+
+        composeTestRule.setContent {
+            MyApplicationTheme(dynamicColor = false) {
+                StockManagementScreen(viewModel = viewModel)
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("stok_tab_edit").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("stok_tab_masuk").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w840dp-h400dp-land-mdpi")
+    fun `landscape container renders TransactionHistoryScreen sidebar and LaporanScreen dual columns`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val viewModel = CashierViewModel(app)
+
+        composeTestRule.setContent {
+            MyApplicationTheme(dynamicColor = false) {
+                TransactionHistoryScreen(viewModel = viewModel)
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("riwayat_search_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("riwayat_date_all").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("riwayat_date_today").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w840dp-h400dp-land-mdpi")
+    fun `landscape container renders LaporanScreen top filter bar and dual analytics columns`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val viewModel = CashierViewModel(app)
+
+        composeTestRule.setContent {
+            MyApplicationTheme(dynamicColor = false) {
+                LaporanScreen(viewModel = viewModel)
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("laporan_period_hari_ini").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("cetak_laporan_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("ekspor_pdf_laporan_button").assertIsDisplayed()
+        composeTestRule.onNodeWithText("LABA BERSIH").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Belum ada aktivitas pada periode ini.").assertIsDisplayed()
     }
 }
